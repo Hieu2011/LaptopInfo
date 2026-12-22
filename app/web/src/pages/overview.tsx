@@ -20,11 +20,11 @@ function buildAlerts(o: OverviewInfo): Alert[] {
   const boolGaming = o.gamesRunning.length > 0
   const lvCharge = levelCharge(o.battery.percent, o.gHelper.chargeLimit, o.battery.powerOnline)
   if (lvCharge !== 'good' && lvCharge !== 'unknown')
-    lst.push({ level: lvCharge, title: `Pin ${fmtNum(o.battery.percent)}% vượt giới hạn sạc`, detail: 'Kéo giới hạn sạc trong G-Helper sang mức khác rồi về 60% để áp lại. Lần sau mở máy rồi mới cắm sạc.' })
+    lst.push({ level: lvCharge, title: `Pin ${fmtNum(o.battery.percent)}% vượt giới hạn sạc`, detail: 'Kéo giới hạn sạc sang mức khác rồi về 60% để áp lại. Lần sau mở máy rồi mới cắm sạc.' })
   if (o.gHelper.chargeLimit !== null && o.gHelper.chargeLimit !== 60 && o.battery.powerOnline)
     lst.push({ level: 'warning', title: `Giới hạn sạc đang ${o.gHelper.chargeLimit}%`, detail: 'Đang cắm điện dài ngày thì nên để 60%.' })
   if (o.gpu.dgpuActive && !boolGaming)
-    lst.push({ level: 'warning', title: 'Card NVIDIA đang bật mà không có game', detail: 'Chuyển G-Helper về Eco + Silent (nhớ thoát hẳn Riot Client trước).' })
+    lst.push({ level: 'warning', title: 'Card NVIDIA đang bật mà không có game', detail: 'Chuyển về Eco + Silent (nhớ thoát hẳn Riot Client trước).' })
   const lvCpu = levelCpuTemp(o.sensors.cpuTempC, boolGaming)
   if (lvCpu === 'critical')
     lst.push({ level: 'critical', title: `CPU ${o.sensors.cpuTempC}°C`, detail: boolGaming ? 'Đang chơi game: kê cao đuôi máy, giới hạn 60 FPS.' : 'Làm việc nhẹ mà trên 70°C: kiểm tra app nặng, về Silent.' })
@@ -46,7 +46,8 @@ export function OverviewPage() {
   const lvCpu = levelCpuTemp(o.sensors.cpuTempC, boolGaming)
   const lvCharge = levelCharge(o.battery.percent, o.gHelper.chargeLimit, o.battery.powerOnline)
   const lvRam = levelRam(o.memory.usedPercent)
-  const lvGpu = o.gpu.dgpuActive ? levelGpuTemp(o.sensors.gpuTempC) : 'good'
+  const boolGpuAwake = o.gpu.dgpuActive && o.sensors.gpuTempC !== null
+  const lvGpu = boolGpuAwake ? levelGpuTemp(o.sensors.gpuTempC) : 'good'
   const { power: p, battery: bat } = o
 
   return (
@@ -73,16 +74,16 @@ export function OverviewPage() {
         <StatCard
           icon={<Gpu className="size-4" />}
           title="Nhiệt GPU (NVIDIA)"
-          value={o.gpu.dgpuActive ? fmtNum(o.sensors.gpuTempC) : 'Tắt'}
-          unit={o.gpu.dgpuActive ? '°C' : undefined}
+          value={boolGpuAwake ? fmtNum(o.sensors.gpuTempC) : o.gpu.dgpuActive ? 'Nghỉ' : 'Tắt'}
+          unit={boolGpuAwake ? '°C' : undefined}
           level={lvGpu}
-          levelText={o.gpu.dgpuActive ? undefined : 'Eco'}
+          levelText={boolGpuAwake ? undefined : o.gpu.dgpuActive ? 'Đang ngủ' : 'Eco'}
         >
           <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span className="flex items-center gap-1"><Fan className="size-3.5" /> {fmtNum(o.sensors.gpuFanRpm)} RPM</span>
             <span>iGPU Intel {fmtNum(p.igpuW, 1)} W</span>
           </div>
-          <p className="text-xs text-muted-foreground">{o.gpu.dgpuActive ? 'Ngưỡng: dưới 75°C tốt, trên 85°C nóng' : 'Card đang tắt (Eco) — không đọc để khỏi đánh thức card'}</p>
+          <p className="text-xs text-muted-foreground">{boolGpuAwake ? 'Ngưỡng: dưới 75°C tốt, trên 85°C nóng' : o.gpu.dgpuActive ? 'Không app nào dùng card, app không đọc để khỏi đánh thức' : 'Card đang tắt (Eco) — không đọc để khỏi đánh thức card'}</p>
         </StatCard>
 
         <StatCard icon={<Zap className="size-4" />} title="Công suất CPU" value={fmtNum(p.cpuPackageW, 1)} unit="W" level={p.cpuPackageW === null ? 'unknown' : 'good'} levelText={p.cpuPackageW === null ? undefined : 'Đo trực tiếp'}>
@@ -90,7 +91,7 @@ export function OverviewPage() {
             <span>Nhân CPU {fmtNum(p.cpuCoresW, 1)} W</span>
             <span>{bat.chargeW ? `Sạc vào pin ${fmtNum(bat.chargeW, 1)} W` : bat.dischargeW ? `Cả máy ${fmtNum(bat.dischargeW, 1)} W` : bat.powerOnline ? 'Pin đang giữ, không sạc' : '—'}</span>
           </div>
-          <p className="text-xs text-muted-foreground">Bộ đếm Intel RAPL của Windows · tổng W cả máy khi cắm sạc ở bước 4</p>
+          <p className="text-xs text-muted-foreground">Bộ đếm Intel RAPL của Windows · W cả máy xem ở trang Nhiệt & điện</p>
         </StatCard>
 
         <StatCard
@@ -119,7 +120,7 @@ export function OverviewPage() {
           level={o.gpu.dgpuActive && !boolGaming ? 'warning' : 'good'}
           levelText={o.gpu.dgpuActive ? (boolGaming ? 'Đang chơi' : 'NVIDIA bật') : 'NVIDIA tắt'}
         >
-          <p className="text-xs text-muted-foreground">G-Helper: {o.gHelper.performanceMode ?? '—'} · GPU Mode {o.gHelper.gpuModeSetting ?? '—'}</p>
+          <p className="text-xs text-muted-foreground">Chế độ {o.gHelper.performanceMode ?? '—'} · GPU Mode {o.gHelper.gpuModeSetting ?? '—'}</p>
           {boolGaming && <p className="truncate text-xs text-muted-foreground">Game: {o.gamesRunning.join(', ')}</p>}
         </StatCard>
       </div>

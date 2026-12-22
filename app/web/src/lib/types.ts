@@ -151,3 +151,150 @@ export interface OverviewInfo {
   battery: BatteryLive
   power: PowerState
 }
+
+export interface ModeSetting {
+  mode: number
+  name: string
+  /** -1 = giữ như Windows đang để */
+  boost: number
+  winPower: number
+  /** 0 = theo mặc định của hãng */
+  watt: number
+}
+
+export interface ControlInfo {
+  supported: boolean
+  enabled: boolean
+  gHelperRunning: boolean
+  gHelperFound: boolean
+  agentRunning: boolean
+  canControl: boolean
+  ac: boolean
+  mode: number
+  chargeLimit: number
+  chargeFull: boolean
+  keyboard: number
+  keyboardTimeout: number
+  keyboardEffect: number
+  keyboardColor: string
+  fnLock: boolean
+  overdrive: boolean | null
+  screenHz: number | null
+  screenHzList: number[]
+  eco: boolean | null
+  gpuPower: 'off' | 'sleep' | 'on'
+  gpuProblem: number
+  gpuBlock: string | null
+  modes: ModeSetting[]
+  currentBoost: number
+  currentWinPower: number
+  minWatt: number
+  maxWatt: number
+}
+
+export interface LivePoint {
+  time: string
+  ac: boolean
+  cpuW: number | null
+  gpuW: number | null
+  restW: number
+  chargeW: number
+  dischargeW: number
+  wallW: number
+  cpuC: number | null
+  gpuC: number | null
+  cpuLoad: number | null
+  dgpu: 'off' | 'sleep' | 'on'
+}
+
+export interface DayPoint {
+  time: string
+  wallW: number | null
+  cpuC: number | null
+  gpuC: number | null
+}
+
+export interface TodayInfo {
+  kwh: number
+  cost: number
+  hours: number
+  points: DayPoint[]
+  agentRunning: boolean
+  restLearned: boolean
+}
+
+export interface ReportDay {
+  date: string
+  hours: number
+  batteryHours: number
+  kwh: number
+  cost: number
+  avgW: number
+  maxW: number
+  avgCpuC: number | null
+  maxCpuC: number | null
+  maxGpuC: number | null
+  dgpuHours: number
+}
+
+export interface Tariff {
+  tier: number
+  range: string
+  price: number
+}
+
+export interface ReportInfo {
+  days: ReportDay[]
+  kwh: number
+  cost: number
+  hours: number
+  avgCostPerDay: number
+  pricePerKwh: number
+  tier: number
+  vat: number
+  tariffs: Tariff[]
+  tariffFrom: string
+  agentRunning: boolean
+}
+
+export interface CleanItem {
+  id: string
+  name: string
+  note: string
+  bytes: number
+  files: number
+  suggested: boolean
+  blocked: string | null
+}
+
+export interface CleanResult {
+  id: string
+  name: string
+  freedBytes: number
+  deletedFiles: number
+  skippedFiles: number
+}
+
+export interface MaintItem {
+  id: string
+  title: string
+  hint: string
+  days: number
+  lastDate: string | null
+  dueDate: string
+  daysLeft: number
+  auto: boolean
+}
+
+export interface DriverInfo {
+  name: string
+  version: string
+  date: string | null
+}
+
+export interface MaintInfo {
+  items: MaintItem[]
+  biosVersion: string | null
+  biosDate: string | null
+  drivers: DriverInfo[]
+}

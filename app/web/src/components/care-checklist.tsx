@@ -30,7 +30,7 @@ function buildItems(c: CareInfo): CareItem[] {
     {
       id: 'limit60',
       title: 'Giới hạn sạc 60%',
-      detail: intLimit === null ? 'Không đọc được G-Helper' : `G-Helper đang để ${intLimit}%`,
+      detail: intLimit === null ? 'Không đọc được giới hạn sạc' : `Đang để ${intLimit}%`,
       state: intLimit === 60 ? 'done' : 'alert',
       manual: false,
     },

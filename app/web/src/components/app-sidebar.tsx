@@ -1,23 +1,23 @@
-import { BatteryMedium, Brush, CalendarCheck, Gauge, HeartPulse, LayoutDashboard, ReceiptText, type LucideIcon } from 'lucide-react'
+import { BatteryMedium, Brush, CalendarCheck, Gauge, HeartPulse, LayoutDashboard, ReceiptText, SlidersHorizontal, type LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
-export type PageKey = 'overview' | 'battery' | 'health' | 'cleaner' | 'realtime' | 'reports' | 'maintenance'
+export type PageKey = 'overview' | 'control' | 'battery' | 'health' | 'cleaner' | 'realtime' | 'reports' | 'maintenance'
 
 interface NavItem {
   key: PageKey
   label: string
   icon: LucideIcon
-  ready: boolean
 }
 
 export const NAV_ITEMS: NavItem[] = [
-  { key: 'overview', label: 'Tổng quan', icon: LayoutDashboard, ready: true },
-  { key: 'battery', label: 'Pin', icon: BatteryMedium, ready: true },
-  { key: 'health', label: 'Sức khoẻ máy', icon: HeartPulse, ready: true },
-  { key: 'cleaner', label: 'Dọn rác', icon: Brush, ready: false },
-  { key: 'realtime', label: 'Nhiệt & điện', icon: Gauge, ready: false },
-  { key: 'reports', label: 'Báo cáo tiền điện', icon: ReceiptText, ready: false },
-  { key: 'maintenance', label: 'Bảo dưỡng', icon: CalendarCheck, ready: false },
+  { key: 'overview', label: 'Tổng quan', icon: LayoutDashboard },
+  { key: 'control', label: 'Điều khiển máy', icon: SlidersHorizontal },
+  { key: 'battery', label: 'Pin', icon: BatteryMedium },
+  { key: 'health', label: 'Sức khoẻ máy', icon: HeartPulse },
+  { key: 'cleaner', label: 'Dọn rác', icon: Brush },
+  { key: 'realtime', label: 'Nhiệt & điện', icon: Gauge },
+  { key: 'reports', label: 'Báo cáo tiền điện', icon: ReceiptText },
+  { key: 'maintenance', label: 'Bảo dưỡng', icon: CalendarCheck },
 ]
 
 export function AppSidebar({ active, onSelect }: { active: PageKey; onSelect: (key: PageKey) => void }) {
@@ -48,12 +48,11 @@ export function AppSidebar({ active, onSelect }: { active: PageKey; onSelect: (k
             >
               <Icon className={cn('size-4', boolActive && 'text-[#338ced]')} />
               <span className="flex-1">{objItem.label}</span>
-              {!objItem.ready && <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">sắp có</span>}
             </button>
           )
         })}
       </nav>
-      <div className="mt-auto px-2 text-[11px] leading-relaxed text-muted-foreground">Chỉ đọc số liệu · không chạy nền · không đổi cài đặt máy</div>
+      <div className="mt-auto px-2 text-[11px] leading-relaxed text-muted-foreground">Đóng cửa sổ là app thoát hẳn · icon khay lo phần chạy nền</div>
     </aside>
   )
 }

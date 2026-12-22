@@ -9,6 +9,7 @@
     <AssemblyName>LaptopCare</AssemblyName>
     <RootNamespace>LaptopCare</RootNamespace>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationIcon>app.ico</ApplicationIcon>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
 

@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>LaptopCare.Agent</AssemblyName>
+    <RootNamespace>LaptopCare.Agent</RootNamespace>
+    <ApplicationIcon>..\host\app.ico</ApplicationIcon>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- Giữ RAM thấp: 1 heap, không luồng GC nền, không nạp ICU -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>false</TieredPGO>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <EventSourceSupport>false</EventSourceSupport>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\host\Core\*.cs" LinkBase="Core" />
+    <Compile Include="..\host\Services\AsusAcpi.cs;..\host\Services\PowerMeter.cs" LinkBase="Services" />
+    <PackageReference Include="System.Management" Version="9.0.23" />
+  </ItemGroup>
+
+</Project>

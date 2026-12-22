@@ -1,4 +1,6 @@
 // LaptopCare — tool chăm laptop 10 năm. Author: Nguyễn Trung Hiếu
+using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 
 namespace LaptopCare;
@@ -20,7 +22,27 @@ internal static class Program
             return;
         }
 
+        using var objMutex = new Mutex(true, "LaptopCare.Window", out bool boolFirst);
+        if (!boolFirst) { ShowExisting(); return; }
+
         ApplicationConfiguration.Initialize();
         Application.Run(new MainForm());
     }
+
+    /// <summary>App đang mở sẵn → đưa cửa sổ cũ lên thay vì mở thêm.</summary>
+    private static void ShowExisting()
+    {
+        foreach (Process objProc in Process.GetProcessesByName("LaptopCare"))
+            using (objProc)
+            {
+                IntPtr ptrHwnd = objProc.Id == Environment.ProcessId ? IntPtr.Zero : objProc.MainWindowHandle;
+                if (ptrHwnd == IntPtr.Zero) continue;
+                if (IsIconic(ptrHwnd)) ShowWindow(ptrHwnd, 9); // SW_RESTORE
+                SetForegroundWindow(ptrHwnd);
+            }
+    }
+
+    [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr ptrHwnd);
+    [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr ptrHwnd, int intCmd);
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr ptrHwnd);
 }
