@@ -40,14 +40,14 @@ objWebView?.addEventListener('message', (objEvent) => {
 
 export const isHosted = objWebView !== undefined
 
-export function call<T>(strMethod: string, objParams?: Record<string, unknown>): Promise<T> {
+export function call<T>(strMethod: string, objParams?: Record<string, unknown>, intTimeoutMs = TIMEOUT_MS): Promise<T> {
   if (!objWebView) return Promise.reject(new Error('Chỉ chạy được trong app LaptopCare'))
   const intId = ++intSeq
   return new Promise<T>((resolve, reject) => {
     const intTimer = window.setTimeout(() => {
       mapPending.delete(intId)
       reject(new Error(`Hết thời gian chờ: ${strMethod}`))
-    }, TIMEOUT_MS)
+    }, intTimeoutMs)
     mapPending.set(intId, { resolve: (v) => resolve(v as T), reject, intTimer })
     objWebView.postMessage({ id: intId, method: strMethod, params: objParams ?? {} })
   })

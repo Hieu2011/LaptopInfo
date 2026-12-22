@@ -13,7 +13,7 @@ Chốt ngày 13/12/2026.
 | Ổ đĩa | 2 × NVMe 512 GB (WDC SN530, Samsung MZVL8512) |
 | Pin | 70 Wh thiết kế |
 | OS | Windows 11, cài 06/12/2026 |
-| Công cụ | G-Helper (chế độ hiệu năng, GPU Mode, giới hạn sạc) |
+| Công cụ | G-Helper (chế độ hiệu năng, GPU Mode, giới hạn sạc); LaptopCare (app trong repo này, xem mục 12) |
 
 Lịch dùng:
 - Thứ 2–6, 8h–16h30: làm ở công ty, chỉ dùng màn hình laptop.
@@ -35,14 +35,16 @@ Lịch dùng:
 - **Chrome:** bật Memory Saver (Settings → Performance).
 - **Game:** giới hạn 60 FPS (màn rời chỉ 60Hz).
 - **Màn laptop:** G-Helper → Screen chọn 60Hz khi làm việc; chỉ bật 144Hz + OD khi chơi game trên màn laptop.
-- **Startup:** chỉ để UniKey, G-Helper, Windows Security tự chạy.
+- **Startup:** chỉ để UniKey, Windows Security, LaptopCare (phần chạy nền) và G-Helper tự chạy. Khi LaptopCare điều khiển máy thì G-Helper tự tắt khỏi danh sách.
+- **OneDrive (22/12):** không dùng, đã tắt 3 lịch tự chạy trong Task Scheduler (app vẫn còn cài).
+- **Fast Startup (tắt từ 22/12):** Shut down là tắt hẳn. Lần tắt / mở đầu tiên sau khi tắt (18:02 → 20:18) sạch, không còn lỗi 29 / 41 / 6008.
 - **Driver NVIDIA (chốt 21/12):** dùng bản ASUS kiểm định **591.91 (32.0.15.9191)**, tải từ trang hỗ trợ ASUS cho FX608JMI (bộ cài lưu ở `D:\Drivers\NVIDIA-ASUS-9191`). Bản 621.47 làm card báo lỗi 43 khi chuyển Eco → Standard. Đã gỡ NVIDIA App (chỉ còn NVDisplay.Container chạy nền). Đã chặn Windows Update tự cài driver (`SearchOrderConfig = 0`, policy `ExcludeWUDriversInQualityUpdate = 1`) → driver mọi thiết bị chỉ nâng tay, lấy từ ASUS / MyASUS, không lấy từ trang NVIDIA.
 
 ## 4. Hằng ngày
 
 | Lúc | Cách dùng |
 |---|---|
-| Mở máy (công ty / nhà) | Bấm nguồn chạy pin → đợi icon G-Helper hiện ở khay hệ thống → rồi mới cắm sạc. |
+| Mở máy (công ty / nhà) | Bấm nguồn chạy pin → đợi icon G-Helper (hoặc LaptopCare) hiện ở khay hệ thống → rồi mới cắm sạc. |
 | Công ty 8h–16h30 | Silent + Eco, màn laptop 60Hz, cắm sạc (code, build thường vẫn để Silent). Nghỉ trưa gập máy cho Sleep trên bàn. |
 | Rebuild cả solution / build liên tục thấy chậm | Chuyển Balanced (giữ Eco), xong về Silent. |
 | Tan làm, bỏ balo | Shut down hẳn, chờ quạt dừng rồi mới cất. |
@@ -74,7 +76,7 @@ Khi sắp đi chỗ không có điện: kéo giới hạn sạc lên 100% trư�
 | Ổ đĩa trống | Trên 20% | Dưới 15% |
 | BIOS POST | Khoảng 7,6 giây | Tăng rõ rệt so với mốc |
 | Thời gian boot Windows | 23–27 giây | Trên 35 giây lặp lại |
-| Lỗi Fast Startup (Kernel-Boot 29) | 0 | Lặp lại nhiều lần / tuần |
+| Lỗi Fast Startup (Kernel-Boot 29) | 0 | Có lại dù chỉ 1 lần (Fast Startup đã tắt → kiểm tra Windows có tự bật lại không) |
 | Lỗi đồ hoạ (LiveKernelEvent 1b0) | Chỉ xuất hiện lúc chuyển GPU Mode | Xuất hiện khi không chuyển, hoặc kèm khựng hình |
 
 ## 7. Bảo dưỡng định kỳ
@@ -105,13 +107,13 @@ Dự kiến thay trong 10 năm:
 | Boot Windows (Diagnostics-Performance, Id 100) | 23–27,5 giây; hôm nay 26,4 giây |
 | Bấm nguồn → desktop dùng được | Khoảng 31–35 giây |
 | Fast Startup thất bại (0xC00000D4) | 6 lần / 14 ngày, so với 13 lần thành công |
-| Lỗi đồ hoạ 1b0 | 13 lần trong ngày; trùng lúc mở máy và lúc chuyển Eco ↔ Standard |
+| Lỗi đồ hoạ 1b0 | Ghi 13 dòng log trong ngày, nhưng phần lớn là báo cáo cũ bị Windows ghi lại (xem dòng 14–21/12) |
 | CPU / GPU lúc mở client game, Balanced | 66°C / 52°C |
 | dGPU ở Standard, chỉ client game giữ | 4,4 W |
 | RAM | Chrome 6,3 GB, VS Code 2,5 GB trên tổng 16 GB |
 | Driver | NVIDIA 32.0.16.2147 (mới hơn bản ASUS kiểm định 32.0.15.9191), Intel 32.0.101.7088. 21/12: quay về NVIDIA 32.0.15.9191 |
-| Lỗi đồ hoạ 1b0, driver 621.47 (14–21/12) | 40–103 lần / ngày; dồn lúc mở máy, mở lại sau Sleep trưa, chuyển GPU Mode; rải rác cả khi Eco |
-| Lỗi đồ hoạ 1b0, driver 591.91 (21/12) | 9 lần trong khoảng đầu sau khi khởi động lại lúc 10:14 |
+| Lỗi đồ hoạ 30 ngày tới 22/12 (đếm lại) | Thật sự 10 lần: 9 lần 1b0 + 1 lần 193 (05/12), lần cuối 21/12 10:00, đều ở driver 621.47. Số 40–103 lần / ngày ghi trước đây sai vì đếm cả báo cáo cũ bị ghi lại |
+| Lỗi đồ hoạ 1b0, driver 591.91 (21/12) | 0 lỗi mới. 9 dòng log sau khi khởi động lại lúc 10:14 là báo cáo cũ được ghi lại |
 | CPU lúc làm việc nhẹ, Silent + Efficient Enabled (15/12) | Khoảng 48°C, quạt 36% / 41% |
 | CPU lúc ở client game, Balanced (14/12) | Gần 70°C; GPU 52°C, 5,3 W, P8 |
 | Build mwg-tms-saleservice-api, Silent (15/12) | 92 giây (Aggressive, nghi build nguội) → 9,8 giây (Efficient Enabled) |
@@ -139,5 +141,13 @@ Dự kiến thay trong 10 năm:
 - Nhiệt CPU lúc build ở Silent + Efficient Enabled (lúc nhẹ đã có: ~48°C).
 - Thời gian build đầu tiên buổi sáng (build nguội) ở Silent + Efficient Enabled: ~10–20 giây → công của Efficient Enabled; ~1,5 phút → do build nguội.
 - Nhiệt CPU khi vào trận (G-Helper) kèm log GPU bằng `nvidia-smi`.
-- Lỗi Fast Startup có liên quan tới chế độ Eco hay không.
-- Driver 591.91 (từ 21/12): đếm lỗi 1b0 mỗi ngày trong 2–3 ngày, so với mốc 40–103 lần / ngày của bản 621.47; chuyển Eco ↔ Standard còn hiện ⚠ / lỗi 43 không.
+- Fast Startup đã tắt: theo dõi thêm 1–2 tuần xem còn tắt máy lỗi không.
+- Driver 591.91 (từ 21/12): xem trang Sức khoẻ máy còn lỗi đồ hoạ mới không (tới 22/12: 0); chuyển Eco ↔ Standard còn hiện ⚠ / lỗi 43 không.
+
+## 12. App LaptopCare
+
+- **Cài / cập nhật:** build web, host, agent (Release) rồi chạy `app\install.ps1`. Gỡ: thêm `-Uninstall`. App nằm ở `%LocalAppData%\Programs\LaptopCare`, số liệu ở `%LocalAppData%\LaptopCare` (nhật ký giữ 90 ngày).
+- **Quyền điều khiển:** mặc định chỉ xem, G-Helper vẫn điều khiển. Bấm "Dùng LaptopCare" ở trang Điều khiển máy thì app thoát G-Helper và tắt tự chạy của nó; bấm "Trả lại G-Helper" để quay về. Không bao giờ để 2 app cùng ghi.
+- **Thử 1–2 tuần, giữ G-Helper còn cài.** Ổn hết (phím Fn, sạc 60%, Eco ↔ Standard, sau Sleep) mới tính chuyện gỡ G-Helper.
+- **Số W và tiền điện là ước tính** (lệch khoảng 10–15%, chưa gồm màn rời), giá EVN 5 bậc từ 01/11/2026.
+- **Chưa làm:** chỉnh đường cong quạt (để hãng tự lo).

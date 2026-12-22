@@ -24,7 +24,7 @@ public sealed partial class HealthService
     private const int TASK_TRIGGER_LOGON = 9;
 
     // PLAN: chỉ UniKey, G-Helper, Windows Security; thêm dịch vụ âm thanh Realtek
-    private static readonly string[] ARR_EXPECTED = ["UniKey", "GHelper", "SecurityHealth", "RtkAud"];
+    private static readonly string[] ARR_EXPECTED = ["UniKey", "GHelper", "LaptopCare", "SecurityHealth", "RtkAud"];
 
     public HealthInfo Get() => new(DateTime.Now.ToString("HH:mm dd/MM/yyyy"), DAYS, GetFastStartup(), GetBoots(), GetGpuErrors(), SsdReader.GetAll(), GetStartups());
 

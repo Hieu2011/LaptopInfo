@@ -3,3 +3,5 @@ web/dist/
 host/bin/
 host/obj/
 *.user
+agent/bin/
+agent/obj/

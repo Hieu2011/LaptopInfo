@@ -16,6 +16,17 @@ public sealed class Bridge : IDisposable
     private readonly BatteryService _objBattery = new();
     private readonly ChecklistStore _objChecklist = new();
     private readonly HealthService _objHealth = new();
+    private readonly AsusAcpi _objAcpi = new();
+    private readonly CleanerService _objCleaner = new();
+    private readonly MaintenanceService _objMaint = new();
+    private readonly ControlService _objControl;
+    private readonly PowerReportService _objReport;
+
+    public Bridge()
+    {
+        _objControl = new ControlService(_objAcpi);
+        _objReport = new PowerReportService(_objAcpi);
+    }
 
     public async Task<string> HandleAsync(string strMessageJson, CancellationToken cancellationToken = default)
     {
@@ -58,6 +69,33 @@ public sealed class Bridge : IDisposable
                 return await _objBattery.GetInfoAsync(boolForce, cancellationToken);
             case "health.get":
                 return _objHealth.Get();
+            case "control.get":
+                return _objControl.Get();
+            case "control.set":
+                return _objControl.Set(Str(objArgs, "key"), Int(objArgs, "value"), Int(objArgs, "mode"));
+            case "control.gpu":
+                return _objControl.SetGpu(Bool(objArgs, "eco"));
+            case "control.takeover":
+                return _objControl.Takeover(Bool(objArgs, "on"));
+            case "cleaner.scan":
+                return _objCleaner.Scan();
+            case "cleaner.clean":
+                return _objCleaner.Clean(objArgs.GetProperty("ids").EnumerateArray().Select(e => e.GetString() ?? "").ToList());
+            case "live.get":
+                return _objReport.GetLive();
+            case "live.today":
+                return _objReport.GetToday();
+            case "report.get":
+                return _objReport.GetReport(Int(objArgs, "days"));
+            case "report.tariff":
+                PowerReportService.SetTariff(Int(objArgs, "tier"), Int(objArgs, "vat"));
+                return _objReport.GetReport(Int(objArgs, "days"));
+            case "maint.set":
+                MaintenanceService.Set(Str(objArgs, "id"), Bool(objArgs, "done"));
+                return _objMaint.Get(null);
+            case "maint.get":
+                await GetCareAsync(cancellationToken); // cập nhật ngày xả pin dò được
+                return _objMaint.Get(_objChecklist.GetAll().GetValueOrDefault(CARE_DRAIN));
             case "app.info":
                 return new { version = typeof(Bridge).Assembly.GetName().Version?.ToString(3), machine = Environment.MachineName };
             default:
@@ -76,5 +114,14 @@ public sealed class Bridge : IDisposable
             objReport?.RecentMinPercent, objReport?.RecentMinDate, _objChecklist.GetAll());
     }
 
-    public void Dispose() => _objSystem.Dispose();
+    private static string Str(JsonElement obj, string strKey) => obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(strKey, out JsonElement v) ? v.GetString() ?? "" : "";
+    private static bool Bool(JsonElement obj, string strKey) => obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(strKey, out JsonElement v) && v.ValueKind == JsonValueKind.True;
+    private static int Int(JsonElement obj, string strKey) => obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(strKey, out JsonElement v) && v.TryGetInt32(out int i) ? i : 0;
+
+    public void Dispose()
+    {
+        _objSystem.Dispose();
+        _objReport.Dispose();
+        _objAcpi.Dispose();
+    }
 }

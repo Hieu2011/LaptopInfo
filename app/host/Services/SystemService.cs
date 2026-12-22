@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Management;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using LaptopCare.Core;
 
 namespace LaptopCare.Services;
 
@@ -22,9 +23,15 @@ public sealed class SystemService : IDisposable
     private readonly PowerMeter _objPower = new();
     private readonly object _objCpuLock = new();
     private ulong _intLastIdle, _intLastTotal;
+    private long _intGpuAt = -10_000;
+    private int? _intGpuTemp;
 
     public GHelperState GetGHelper()
     {
+        ControlConfig objCfg = ControlConfig.Load();
+        if (objCfg.Enabled) // LaptopCare đang điều khiển
+            return new GHelperState(true, objCfg.ChargeFull ? 100 : objCfg.ChargeLimit, MachineControl.ARR_MODE[objCfg.Mode(PowerPlan.IsAc())],
+                _objAcpi.DeviceGet(0x00090020) switch { 1 => "Eco", 0 => "Standard", _ => null });
         string strFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GHelper", "config.json");
         if (!File.Exists(strFile)) return new GHelperState(false, null, null, null);
         try
@@ -68,8 +75,16 @@ public sealed class SystemService : IDisposable
     {
         if (!_objAcpi.IsOpen) return new SensorState(null, null, null, null, false);
         int? intCpu = Valid(_objAcpi.DeviceGet(AsusAcpi.TEMP_CPU), 1, 120);
-        int? intGpu = boolDgpuActive ? Valid(_objAcpi.DeviceGet(AsusAcpi.TEMP_GPU), 1, 120) : null;
+        int? intGpu = boolDgpuActive ? Valid(_objAcpi.DeviceGet(AsusAcpi.TEMP_GPU), 1, 120) ?? GpuTempNvml() : null;
         return new SensorState(intCpu, intGpu, FanRpm(_objAcpi.DeviceGet(AsusAcpi.FAN_CPU)), FanRpm(_objAcpi.DeviceGet(AsusAcpi.FAN_GPU)), true);
+    }
+
+    // FX608 không trả nhiệt GPU qua ACPI → hỏi driver khi card đang thức, nhớ 10 giây
+    private int? GpuTempNvml()
+    {
+        if (Environment.TickCount64 - _intGpuAt < 10_000) return _intGpuTemp;
+        _intGpuAt = Environment.TickCount64;
+        return _intGpuTemp = DgpuInfo.GetState() is { Power: "on", Problem: 0 } ? DgpuInfo.Read().TempC : null;
     }
 
     public MemoryState GetMemory()

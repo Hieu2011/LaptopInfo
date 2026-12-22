@@ -1,0 +1,414 @@
+// Cửa sổ ẩn nhận sự kiện Windows + icon khay + vòng lấy mẫu 1 phút. Author: Nguyễn Trung Hiếu
+using System.Diagnostics;
+using System.Management;
+using System.Runtime.InteropServices;
+using LaptopCare.Core;
+using LaptopCare.Services;
+using static LaptopCare.Agent.Win32;
+
+namespace LaptopCare.Agent;
+
+internal sealed class TrayWindow : IDisposable
+{
+    private const int TIMER_SAMPLE = 1, TIMER_KEYBOARD = 2, TIMER_POWER = 3, TIMER_ECO_FIX = 4;
+    private const int FLUSH_ROWS = 10; // ghi đĩa mỗi 10 phút → đỡ mòn SSD
+    private const int ID_OPEN = 1, ID_EXIT = 2, ID_FULL = 3, ID_ECO = 4, ID_STANDARD = 5, ID_MODE = 10, ID_CHARGE = 100;
+    private static readonly string[] ARR_LIGHT = ["Tắt", "Thấp", "Vừa", "Sáng"];
+
+    private readonly AsusAcpi _objAcpi = new();
+    private readonly MachineControl _objControl;
+    private readonly Sampler _objSampler;
+    private readonly WndProc _fnProc; // giữ tham chiếu, tránh bị GC thu
+    private readonly List<LogRow> _lstRows = [];
+    private readonly object _objWork = new();
+    private readonly uint _intTaskbarMsg = RegisterWindowMessageW("TaskbarCreated");
+    private readonly IntPtr _ptrHwnd, _ptrIcon;
+    private ManagementEventWatcher? _objWatcher;
+    private LogRow? _objLast;
+    private bool _boolActive, _boolAc = PowerPlan.IsAc(), _boolLightOn = true, _boolResume;
+    private DateTime _dtDaily = DateTime.MinValue;
+    private volatile string _strBalloon = "";
+    private long _intLastSleep;
+
+    public TrayWindow()
+    {
+        _objControl = new MachineControl(_objAcpi);
+        _objSampler = new Sampler(_objAcpi);
+        _fnProc = OnMessage;
+        IntPtr ptrInst = GetModuleHandleW(null);
+        _ptrIcon = LoadIconW(ptrInst, 32512);
+        var objClass = new WNDCLASS { lpfnWndProc = Marshal.GetFunctionPointerForDelegate(_fnProc), hInstance = ptrInst, lpszClassName = CLASS_NAME };
+        RegisterClassW(ref objClass);
+        // Cửa sổ thường nhưng ẩn (không dùng message-only: loại đó không nhận tin tắt máy / nguồn)
+        _ptrHwnd = CreateWindowExW(0x80, CLASS_NAME, "LaptopCare Agent", 0x80000000, 0, 0, 0, 0, IntPtr.Zero, IntPtr.Zero, ptrInst, IntPtr.Zero);
+    }
+
+    public void Run()
+    {
+        AddIcon();
+        SetCoalescableTimer(_ptrHwnd, TIMER_SAMPLE, 60_000, IntPtr.Zero, 5_000);
+        CheckOwner(true);
+        if (Environment.TickCount64 < 300_000) SetCoalescableTimer(_ptrHwnd, TIMER_ECO_FIX, 25_000, IntPtr.Zero, 1_000);
+        while (GetMessageW(out MSG objMsg, IntPtr.Zero, 0, 0) > 0) DispatchMessageW(ref objMsg);
+    }
+
+    private IntPtr OnMessage(IntPtr ptrHwnd, uint intMsg, IntPtr ptrW, IntPtr ptrL)
+    {
+        try
+        {
+            switch ((int)intMsg)
+            {
+                case WM_TIMER: OnTimer((int)ptrW); return 0;
+                case WM_TRAY:
+                    if ((int)ptrL == WM_LBUTTONUP) OpenWindow();
+                    else if ((int)ptrL == WM_RBUTTONUP) ShowMenu();
+                    return 0;
+                case WM_RELOAD: CheckOwner(false); UpdateTip(); return 0;
+                case WM_FLUSH: Flush(); return 1;
+                case WM_HOTKEY_EVENT: OnHotkey((int)ptrW); return 0;
+                case WM_BALLOON: Balloon(_strBalloon); return 0;
+                case WM_POWERBROADCAST: OnPower((int)ptrW); return 1;
+                case WM_QUERYENDSESSION: Flush(); return 1;
+                case WM_ENDSESSION: if (ptrW != 0) Flush(); return 0;
+                case WM_CLOSE: DestroyWindow(ptrHwnd); return 0;
+                case WM_DESTROY: Flush(); RemoveIcon(); PostQuitMessage(0); return 0;
+            }
+            if (intMsg == _intTaskbarMsg) { AddIcon(); return 0; } // Explorer khởi động lại
+        }
+        catch (Exception ex) { WriteError(ex); }
+        return DefWindowProcW(ptrHwnd, intMsg, ptrW, ptrL);
+    }
+
+    private void OnTimer(int intId)
+    {
+        switch (intId)
+        {
+            case TIMER_SAMPLE:
+                Sample();
+                CheckOwner(false);
+                Daily();
+                break;
+            case TIMER_KEYBOARD:
+                KeyboardIdle();
+                break;
+            case TIMER_POWER:
+                KillTimer(_ptrHwnd, TIMER_POWER);
+                bool boolAc = PowerPlan.IsAc();
+                if (_boolActive && (_boolResume || boolAc != _boolAc)) Work(() => _objControl.ApplyAll(ControlConfig.Load()));
+                (_boolAc, _boolResume) = (boolAc, false);
+                SetKeyboardTimer();
+                break;
+            case TIMER_ECO_FIX:
+                KillTimer(_ptrHwnd, TIMER_ECO_FIX);
+                if (_boolActive) Work(() => _objControl.FixEcoHalfState());
+                break;
+        }
+    }
+
+    // ---- Lấy mẫu + nhật ký ----
+
+    private void Sample()
+    {
+        ControlConfig objCfg = ControlConfig.Load();
+        double? dblRest = objCfg.Get("rest_dw", 0) is > 0 and var i ? i / 10.0 : null;
+        LogRow objRow = _objSampler.Take(dblRest);
+        if (Sampler.LearnRest(objRow, dblRest) is double dblNew && (int)Math.Round(dblNew * 10) != objCfg.Get("rest_dw", 0))
+            ControlConfig.Update(c => c.Set("rest_dw", (int)Math.Round(dblNew * 10)));
+        _lstRows.Add(objRow);
+        if (_lstRows.Count >= FLUSH_ROWS) Flush();
+
+        // Sạc đầy 1 lần: đầy hoặc đã rút sạc → tự về mức thường
+        if (_boolActive && objCfg.ChargeFull && (objRow.BatteryPct >= 99 || _objLast is { Ac: true } && !objRow.Ac))
+        {
+            ControlConfig objNew = ControlConfig.Update(c => c.Set("charge_full", 0));
+            Work(() => _objControl.ApplyCharge(objNew));
+            Balloon($"Pin {objRow.BatteryPct:0}%. Giới hạn sạc đã tự về {objNew.ChargeLimit}%.");
+        }
+        // Xả tháng: pin xuống ≤35% lúc rút sạc → tự ghi ngày
+        if (!objRow.Ac && objRow.BatteryPct <= 35 && (!Maintenance.Load().TryGetValue("drain", out DateTime dtDrain) || dtDrain < DateTime.Today))
+            Maintenance.Set("drain", DateTime.Today);
+        _objLast = objRow;
+        UpdateTip();
+    }
+
+    private void Flush()
+    {
+        if (_lstRows.Count == 0) return;
+        try { DayLog.Append(_lstRows); _lstRows.Clear(); }
+        catch (IOException) when (_lstRows.Count < 600) { } // đang bị giữ → lần sau ghi
+    }
+
+    /// <summary>Mỗi ngày 1 lần: xoá nhật ký cũ, nhắc bảo dưỡng tới hạn.</summary>
+    private void Daily()
+    {
+        if (_dtDaily == DateTime.Today || Environment.TickCount64 < 600_000) return;
+        _dtDaily = DateTime.Today;
+        DayLog.Cleanup();
+        int intToday = int.Parse(DateTime.Today.ToString("yyyyMMdd"));
+        if (ControlConfig.Load().Get("remind_day", 0) == intToday) return;
+        Dictionary<string, DateTime> dic = Maintenance.Load();
+        List<string> lstDue = Maintenance.TASKS.Where(t => Maintenance.DueOf(t, dic) <= DateTime.Today).Select(t => t.Title).ToList();
+        if (lstDue.Count == 0) return;
+        ControlConfig.Update(c => c.Set("remind_day", intToday));
+        Balloon("Tới hạn bảo dưỡng: " + string.Join("; ", lstDue));
+    }
+
+    // ---- Quyền điều khiển ----
+
+    private void CheckOwner(bool boolStart)
+    {
+        bool boolCan = MachineControl.CanControl(ControlConfig.Load());
+        if (boolCan && !_boolActive)
+        {
+            _boolActive = true;
+            Work(() =>
+            {
+                _objControl.ApplyAll(ControlConfig.Load());
+                Subscribe();
+            });
+        }
+        else if (!boolCan && _boolActive)
+        {
+            _boolActive = false;
+            Unsubscribe();
+        }
+        SetKeyboardTimer();
+        if (boolStart) UpdateTip();
+    }
+
+    private void Subscribe()
+    {
+        Unsubscribe();
+        _objAcpi.DeviceInit();
+        _objWatcher = new ManagementEventWatcher(new ManagementScope(@"root\wmi"), new WqlEventQuery("SELECT * FROM AsusAtkWmiEvent"));
+        _objWatcher.EventArrived += (_, e) =>
+        {
+            if (int.TryParse(e.NewEvent["EventID"]?.ToString(), out int intId)) PostMessageW(_ptrHwnd, WM_HOTKEY_EVENT, intId, 0);
+            e.NewEvent.Dispose();
+        };
+        _objWatcher.Start();
+    }
+
+    private void Unsubscribe()
+    {
+        if (_objWatcher == null) return;
+        try { _objWatcher.Stop(); } catch (Exception ex) when (ex is ManagementException or COMException) { }
+        _objWatcher.Dispose();
+        _objWatcher = null;
+    }
+
+    private void OnPower(int intEvent)
+    {
+        if (intEvent == 0x4) Flush();                                                         // sắp ngủ
+        else if (intEvent == 0x12) { _boolResume = true; SetCoalescableTimer(_ptrHwnd, TIMER_POWER, 3_000, IntPtr.Zero, 0); } // vừa thức
+        else if (intEvent == 0xA && !_boolResume && PowerPlan.IsAc() != _boolAc) SetCoalescableTimer(_ptrHwnd, TIMER_POWER, 1_500, IntPtr.Zero, 0); // cắm/rút sạc
+    }
+
+    // ---- Phím Fn (mã sự kiện ASUS) ----
+
+    private void OnHotkey(int intId)
+    {
+        if (!_boolActive) return;
+        switch (intId)
+        {
+            case 174 or 153 or 93 or 157: CycleMode(); break;           // Fn+F5
+            case 197: StepLight(-1); break;                              // Fn+F2
+            case 196: StepLight(1); break;                               // Fn+F3
+            case 199: StepLight(0); break;
+            case 16: Work(() => _objControl.Universal(0x10)); break;     // Fn+F7 giảm sáng
+            case 32: Work(() => _objControl.Universal(0x20)); break;     // Fn+F8 tăng sáng
+            case 107: Press(0x5B, 0x11, 0x87); break;                    // touchpad: Win+Ctrl+F24
+            case 126: Press(0x5B, 0xBA); break;                          // bảng emoji: Win+;
+            case 136: Work(() => _objControl.Universal(0x88)); break;    // máy bay
+            case 108:                                                    // ngủ, chống dội 1 giây
+                if (Environment.TickCount64 - _intLastSleep < 1000) return;
+                _intLastSleep = Environment.TickCount64;
+                Work(() => _objControl.Universal(0x6C));
+                break;
+            case 51 or 53: DefWindowProcW(_ptrHwnd, WM_SYSCOMMAND, 0xF170, 2); break; // tắt màn
+            case 124: Work(() => Notify(Mic.Toggle() ? "Micro: tắt" : "Micro: bật")); break;
+            case 56 or 134 or 139: OpenWindow(); break;                  // phím ROG
+            case 78:                                                     // Fn+Esc
+                ControlConfig objCfg = ControlConfig.Update(c => c.Set("fn_lock", c.Get("fn_lock", 0) == 1 ? 0 : 1));
+                Work(() => _objControl.ApplyFnLock(objCfg));
+                Balloon(objCfg.Get("fn_lock", 0) == 1 ? "Fn Lock: bật" : "Fn Lock: tắt");
+                break;
+        }
+    }
+
+    private void CycleMode()
+    {
+        int[] arrNext = [1, 2, 0]; // Balanced → Turbo → Silent → Balanced
+        SetMode(arrNext[ControlConfig.Load().Mode(PowerPlan.IsAc())]);
+        Balloon("Chế độ: " + MachineControl.ARR_MODE[ControlConfig.Load().Mode(PowerPlan.IsAc())]);
+    }
+
+    private void SetMode(int intMode)
+    {
+        bool boolAc = PowerPlan.IsAc();
+        ControlConfig objCfg = ControlConfig.Update(c => c.Set(boolAc ? "mode_ac" : "mode_dc", intMode));
+        Work(() => { if (!_objControl.ApplyMode(intMode, objCfg)) Notify("Máy không nhận chế độ mới"); });
+        UpdateTip();
+    }
+
+    private void StepLight(int intDelta)
+    {
+        bool boolAc = PowerPlan.IsAc();
+        ControlConfig objCfg = ControlConfig.Update(c =>
+            c.Set(boolAc ? "kbd_ac" : "kbd_dc", intDelta == 0 ? (c.Keyboard(boolAc) + 1) % 4 : Math.Clamp(c.Keyboard(boolAc) + intDelta, 0, 3)));
+        Work(() => _objControl.ApplyKeyboard(objCfg.Keyboard(boolAc)));
+        Balloon("Đèn phím: " + ARR_LIGHT[objCfg.Keyboard(boolAc)]);
+        SetKeyboardTimer();
+    }
+
+    // Chỉ chạy đồng hồ 1 giây khi đèn phím đang bật và có hẹn giờ tắt
+    private void SetKeyboardTimer()
+    {
+        ControlConfig objCfg = ControlConfig.Load();
+        _boolLightOn = true;
+        if (_boolActive && objCfg.Keyboard(PowerPlan.IsAc()) > 0 && objCfg.Get("kbd_timeout", 15) > 0)
+            SetCoalescableTimer(_ptrHwnd, TIMER_KEYBOARD, 1_000, IntPtr.Zero, 200);
+        else KillTimer(_ptrHwnd, TIMER_KEYBOARD);
+    }
+
+    private void KeyboardIdle()
+    {
+        var objInput = new LASTINPUTINFO { cbSize = 8 };
+        if (!GetLastInputInfo(ref objInput)) return;
+        ControlConfig? objCfg = null;
+        uint intIdle = unchecked((uint)Environment.TickCount - objInput.dwTime);
+        if (_boolLightOn && intIdle < 5_000 || !_boolLightOn && intIdle > 5_000) return; // chưa có gì đổi → khỏi đọc file
+        objCfg = ControlConfig.Load();
+        bool boolWant = intIdle < objCfg.Get("kbd_timeout", 15) * 1000L;
+        if (boolWant == _boolLightOn) return;
+        _boolLightOn = boolWant;
+        int intLevel = boolWant ? objCfg.Keyboard(PowerPlan.IsAc()) : 0;
+        Work(() => _objControl.ApplyKeyboard(intLevel));
+    }
+
+    private static void Press(params byte[] arrKeys)
+    {
+        foreach (byte k in arrKeys) keybd_event(k, 0, 0, 0);
+        foreach (byte k in arrKeys.Reverse()) keybd_event(k, 0, 2, 0);
+    }
+
+    // ---- Icon khay + menu ----
+
+    private void ShowMenu()
+    {
+        ControlConfig objCfg = ControlConfig.Load();
+        CheckOwner(false);
+        uint intOff = _boolActive ? 0 : MF_GRAYED;
+        IntPtr ptrMenu = CreatePopupMenu();
+        AppendMenuW(ptrMenu, MF_GRAYED, 0, Summary());
+        if (!_boolActive) AppendMenuW(ptrMenu, MF_GRAYED, 0, objCfg.Enabled ? "G-Helper đang chạy nên LaptopCare chỉ xem" : "Chế độ chỉ xem (G-Helper điều khiển)");
+        AppendMenuW(ptrMenu, MF_SEPARATOR, 0, null);
+        int intMode = objCfg.Mode(PowerPlan.IsAc());
+        foreach (int i in new[] { 2, 0, 1 })
+            AppendMenuW(ptrMenu, intOff | (_boolActive && intMode == i ? MF_CHECKED : 0), (UIntPtr)(ID_MODE + i), MachineControl.ARR_MODE[i]);
+        AppendMenuW(ptrMenu, MF_SEPARATOR, 0, null);
+        foreach (int i in MachineControl.ARR_CHARGE)
+            AppendMenuW(ptrMenu, intOff | (_boolActive && !objCfg.ChargeFull && objCfg.ChargeLimit == i ? MF_CHECKED : 0), (UIntPtr)(ID_CHARGE + i), $"Sạc tới {i}%");
+        AppendMenuW(ptrMenu, intOff | (_boolActive && objCfg.ChargeFull ? MF_CHECKED : 0), ID_FULL, "Sạc đầy 1 lần");
+        AppendMenuW(ptrMenu, MF_SEPARATOR, 0, null);
+        bool? boolEco = _objControl.GetEco();
+        AppendMenuW(ptrMenu, intOff | (boolEco == true ? MF_CHECKED : 0), ID_ECO, "Card rời: Eco (tắt)");
+        AppendMenuW(ptrMenu, intOff | (boolEco == false ? MF_CHECKED : 0), ID_STANDARD, "Card rời: Standard (bật)");
+        AppendMenuW(ptrMenu, MF_SEPARATOR, 0, null);
+        AppendMenuW(ptrMenu, MF_STRING, ID_OPEN, "Mở LaptopCare");
+        AppendMenuW(ptrMenu, MF_STRING, ID_EXIT, "Thoát phần chạy nền");
+        GetCursorPos(out POINT objPt);
+        SetForegroundWindow(_ptrHwnd); // thiếu dòng này menu không tự đóng khi bấm ra ngoài
+        int intId = TrackPopupMenuEx(ptrMenu, 0x0100 | 0x0002, objPt.X, objPt.Y, _ptrHwnd, IntPtr.Zero);
+        PostMessageW(_ptrHwnd, WM_NULL, 0, 0);
+        DestroyMenu(ptrMenu);
+        OnMenu(intId);
+    }
+
+    private void OnMenu(int intId)
+    {
+        switch (intId)
+        {
+            case ID_OPEN: OpenWindow(); break;
+            case ID_EXIT: DestroyWindow(_ptrHwnd); break;
+            case ID_ECO or ID_STANDARD when _boolActive:
+                Balloon("Đang đổi card rời, chờ vài giây…");
+                Work(() => Notify(_objControl.SetGpu(intId == ID_ECO, ControlConfig.Load())));
+                break;
+            case ID_FULL when _boolActive:
+                ControlConfig objFull = ControlConfig.Update(c => c.Set("charge_full", c.ChargeFull ? 0 : 1));
+                Work(() => _objControl.ApplyCharge(objFull));
+                break;
+            case >= ID_MODE and < ID_MODE + 3 when _boolActive: SetMode(intId - ID_MODE); break;
+            case > ID_CHARGE when _boolActive:
+                ControlConfig objCfg = ControlConfig.Update(c => { c.Set("charge_limit", intId - ID_CHARGE); c.Set("charge_full", 0); });
+                Work(() => { if (!_objControl.ApplyCharge(objCfg)) Notify("Máy không nhận giới hạn sạc"); });
+                break;
+        }
+    }
+
+    private string Summary() => _objLast is LogRow r
+        ? $"CPU {r.CpuC?.ToString() ?? "–"}°C · {(r.Ac ? $"~{r.WallW:0} W" : $"pin xả {r.DischargeW:0} W")} · Pin {r.BatteryPct:0}%"
+        : "LaptopCare đang chạy";
+
+    private NOTIFYICONDATA NewIcon(uint intFlags) => new()
+    {
+        cbSize = (uint)Marshal.SizeOf<NOTIFYICONDATA>(), hWnd = _ptrHwnd, uID = 1, uFlags = intFlags, uCallbackMessage = WM_TRAY, hIcon = _ptrIcon,
+        szTip = $"LaptopCare\n{Summary()}", szInfo = "", szInfoTitle = ""
+    };
+
+    private void AddIcon() { NOTIFYICONDATA obj = NewIcon(1 | 2 | 4); Shell_NotifyIconW(0, ref obj); }
+    private void UpdateTip() { NOTIFYICONDATA obj = NewIcon(4); Shell_NotifyIconW(1, ref obj); }
+    private void RemoveIcon() { NOTIFYICONDATA obj = NewIcon(0); Shell_NotifyIconW(2, ref obj); }
+
+    private void Balloon(string strText)
+    {
+        NOTIFYICONDATA obj = NewIcon(0x10 | 0x40); // NIF_INFO | NIF_REALTIME: lỡ thì thôi, không dồn lại
+        obj.szInfoTitle = "LaptopCare";
+        obj.szInfo = strText.Length > 250 ? strText[..250] : strText;
+        obj.dwInfoFlags = 0x10; // không kêu
+        Shell_NotifyIconW(1, ref obj);
+    }
+
+    // Gọi từ luồng phụ → chuyển về luồng cửa sổ
+    private void Notify(string strText) { _strBalloon = strText; PostMessageW(_ptrHwnd, WM_BALLOON, 0, 0); }
+
+    private static void OpenWindow()
+    {
+        string strExe = Path.Combine(AppContext.BaseDirectory, "LaptopCare.exe");
+        if (File.Exists(strExe)) Process.Start(new ProcessStartInfo(strExe) { UseShellExecute = true })?.Dispose();
+    }
+
+    // Lệnh phần cứng chạy lần lượt ở luồng phụ, không treo icon
+    private void Work(Action fn) => Task.Run(() =>
+    {
+        lock (_objWork)
+        {
+            try { fn(); }
+            catch (Exception ex)
+            {
+                WriteError(ex);
+                Notify(ex.Message);
+            }
+        }
+    });
+
+    private static void WriteError(Exception ex)
+    {
+        try
+        {
+            string strFile = Path.Combine(ControlConfig.DIR, "agent-error.log");
+            Directory.CreateDirectory(ControlConfig.DIR);
+            if (File.Exists(strFile) && new FileInfo(strFile).Length > 200_000) File.Delete(strFile);
+            File.AppendAllText(strFile, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {ex}\n");
+        }
+        catch (IOException) { }
+    }
+
+    public void Dispose()
+    {
+        Unsubscribe();
+        _objSampler.Dispose();
+        _objAcpi.Dispose();
+    }
+}
