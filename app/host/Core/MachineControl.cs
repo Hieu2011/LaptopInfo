@@ -16,6 +16,8 @@ internal sealed class MachineControl(AsusAcpi objAcpi)
     private const uint FN_LOCK = 0x00100023, PL2 = 0x001200A0, PL1 = 0x001200A3, UNIVERSAL = 0x00100021;
 
     public AsusAcpi Acpi => objAcpi;
+    /// <summary>Có phần chạy nền canh quạt không; không có thì chỉ dùng quạt của hãng.</summary>
+    public Func<bool> HasFanGuard { get; init; } = () => true;
 
     public static bool IsGHelperRunning()
     {
@@ -52,14 +54,54 @@ internal sealed class MachineControl(AsusAcpi objAcpi)
         int intOverlay = objCfg.Get($"winpower_{intMode}", -1);
         PowerPlan.SetOverlay(intOverlay < 0 ? ARR_DEFAULT_OVERLAY[intMode] : intOverlay);
         PowerPlan.SetBoost(objCfg.Get($"boost_{intMode}", -1));
-        int intWatt = objCfg.Get($"watt_{intMode}", 0);
-        if (boolOk && intWatt > 0 && objAcpi.DeviceGet(PL2) >= 0)
+        if (!boolOk || !UsesFanCurve(intMode, objCfg)) return boolOk;
+        Thread.Sleep(100);
+        if (!SendFan(intMode, objCfg))
         {
-            Thread.Sleep(1100); // EC cần ~1 giây nạp xong chế độ rồi mới nhận giới hạn
+            ReleaseFan(intMode);
+            return false;
+        }
+        int intWatt = objCfg.Get($"watt_{intMode}", 0);
+        if (intWatt > 0 && objAcpi.DeviceGet(PL2) >= 0)
+        {
+            Thread.Sleep(1000); // EC cần ~1 giây nạp xong chế độ rồi mới nhận giới hạn
             intWatt = Math.Clamp(intWatt, MIN_WATT, MAX_WATT);
             boolOk = objAcpi.DeviceSet(PL1, intWatt) & objAcpi.DeviceSet(PL2, intWatt);
         }
         return boolOk;
+    }
+
+    // ---- Quạt ----
+
+    /// <summary>Có gửi đường quạt không. FX608 chỉ nhận giới hạn W khi đã có đường quạt → đặt W thì gửi kèm đường của hãng.</summary>
+    public bool UsesFanCurve(int intMode, ControlConfig objCfg) =>
+        !FanCurve.IsLocked(objCfg) && (FanCurve.Kind(objCfg, intMode) != FanCurve.FACTORY || objCfg.Get($"watt_{intMode}", 0) > 0) && HasFanGuard();
+
+    /// <summary>Đặt lại chế độ = firmware bỏ đường tự chỉnh, về quạt của hãng.</summary>
+    public bool ReleaseFan(int intMode) => objAcpi.DeviceSet(MODE, intMode);
+
+    /// <summary>Quạt đứng lúc nóng: qua chế độ khác rồi về lại (cách gỡ kẹt đã được xác nhận), giữ quạt của hãng.</summary>
+    public bool RescueFan(int intMode, ControlConfig objCfg)
+    {
+        objAcpi.DeviceSet(MODE, intMode == 1 ? 0 : 1);
+        Thread.Sleep(1500);
+        return ApplyMode(intMode, objCfg);
+    }
+
+    private bool SendFan(int intMode, ControlConfig objCfg)
+    {
+        if (FanCurve.ReadFactory(objAcpi, intMode, false) is not { } objCpu || FanCurve.ReadFactory(objAcpi, intMode, true) is not { } objGpu) return false;
+        byte[] Pick(FanFactory obj, bool boolGpu)
+        {
+            int[]? arr = FanCurve.Kind(objCfg, intMode) switch
+            {
+                FanCurve.COOLER => FanCurve.Cooler(obj),
+                FanCurve.CUSTOM => FanCurve.Saved(objCfg, intMode, boolGpu, obj),
+                _ => null
+            };
+            return arr != null && FanCurve.Validate(arr, obj) == null ? FanCurve.ToBytes(arr) : obj.Raw;
+        }
+        return FanCurve.Send(objAcpi, Pick(objCpu, false), Pick(objGpu, true));
     }
 
     public bool ApplyKeyboard(int intLevel) => objAcpi.DeviceSet(KBD_LIGHT, 0x80 | Math.Clamp(intLevel, 0, 3));
@@ -108,6 +150,8 @@ internal sealed class MachineControl(AsusAcpi objAcpi)
         {
             try { boolOwn = objMutex.WaitOne(10_000); } catch (AbandonedMutexException) { boolOwn = true; }
             if (!boolOwn) throw new TimeoutException("Card đang bận, thử lại sau");
+            int intMode = objCfg.Mode(PowerPlan.IsAc());
+            if (UsesFanCurve(intMode, objCfg)) ReleaseFan(intMode); // có máy ASUS kẹt quạt 0 RPM nếu đổi GPU khi đang dùng đường tự chỉnh
             objAcpi.DeviceSet(GPU_ECO, boolEco ? 1 : 0);
             if (!WaitGpu(boolEco)) throw new InvalidOperationException(boolEco
                 ? "Card chưa ngắt hẳn sau 30 giây. Đừng bấm lại liên tục, Restart máy nếu vẫn vậy"

@@ -34,6 +34,15 @@ internal sealed class AsusAcpi : IDisposable
         return arrOut == null ? null : BitConverter.ToInt32(arrOut, 0) - 65536;
     }
 
+    /// <summary>16 byte thô (đường quạt); null nếu lỗi.</summary>
+    public byte[]? DeviceGetBuffer(uint intDeviceId, uint intStatus)
+    {
+        byte[] arrArgs = new byte[8];
+        BitConverter.GetBytes(intDeviceId).CopyTo(arrArgs, 0);
+        BitConverter.GetBytes(intStatus).CopyTo(arrArgs, 4);
+        return Call(DSTS, arrArgs);
+    }
+
     /// <summary>Ghi giá trị; true khi firmware trả 1 (OK).</summary>
     public bool DeviceSet(uint intDeviceId, int intValue) => DeviceSet(intDeviceId, BitConverter.GetBytes(intValue));
 

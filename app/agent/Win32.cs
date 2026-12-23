@@ -50,6 +50,15 @@ internal static class Win32
     [DllImport("user32.dll")] public static extern int TrackPopupMenuEx(IntPtr ptrMenu, uint intFlags, int x, int y, IntPtr ptrHwnd, IntPtr ptrTpm);
     [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT obj);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr ptrHwnd);
+    /// <summary>Chữ nét theo DPI màn hình + menu khay nền tối. Gọi trước khi tạo cửa sổ.</summary>
+    public static void ModernLook()
+    {
+        SetProcessDpiAwarenessContext(-4); // per-monitor v2
+        try { SetPreferredAppMode(2); } // hàm ẩn của uxtheme: thiếu thì menu nền sáng như cũ
+        catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException) { }
+    }
+    [DllImport("user32.dll")] private static extern bool SetProcessDpiAwarenessContext(IntPtr ptrContext);
+    [DllImport("uxtheme.dll", EntryPoint = "#135")] private static extern int SetPreferredAppMode(int intMode);
     [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LASTINPUTINFO obj);
     [DllImport("user32.dll")] public static extern void keybd_event(byte intKey, byte intScan, uint intFlags, UIntPtr ptrExtra);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern bool Shell_NotifyIconW(uint intMsg, ref NOTIFYICONDATA obj);

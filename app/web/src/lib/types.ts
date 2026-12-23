@@ -298,3 +298,35 @@ export interface MaintInfo {
   biosDate: string | null
   drivers: DriverInfo[]
 }
+
+/** % quạt tại 8 mốc nhiệt độ */
+export interface FanLine {
+  factory: number[]
+  cooler: number[]
+  custom: number[]
+  min: number[]
+}
+
+export interface FanMode {
+  mode: number
+  name: string
+  /** 0 theo hãng, 1 mát hơn, 2 tự chỉnh */
+  kind: number
+  cpu: FanLine
+  gpu: FanLine
+}
+
+export interface FanInfo {
+  supported: boolean
+  canControl: boolean
+  /** phần chạy nền đang canh quạt */
+  guarded: boolean
+  locked: boolean
+  mode: number
+  temps: number[]
+  modes: FanMode[]
+  cpuC: number | null
+  gpuC: number | null
+  cpuRpm: number | null
+  gpuRpm: number | null
+}

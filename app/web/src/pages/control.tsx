@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Notice, Row, Segmented, Select, Toggle } from '@/components/controls'
+import { FanCard } from '@/components/fan-card'
 import { ErrorBox, PageHeader } from '@/components/status'
 import { useRpc } from '@/hooks/use-rpc'
 import { call } from '@/lib/bridge'
@@ -78,7 +79,7 @@ export function ControlPage() {
               {c.canControl
                 ? 'Muốn quay lại G-Helper thì bấm nút bên phải.'
                 : !c.agentRunning
-                  ? 'Phần chạy nền (icon khay) chưa bật nên chưa chuyển được.'
+                  ? 'Phần chạy nền (icon khay) chưa bật nên chưa chuyển được. Đóng app rồi mở lại là tự bật.'
                   : 'Bấm nút bên phải: LaptopCare chép cài đặt của G-Helper, thoát G-Helper và tắt tự chạy. Không gỡ cài đặt.'}
             </div>
           </div>
@@ -159,6 +160,8 @@ export function ControlPage() {
             )}
           </CardContent>
         </Card>
+
+        <FanCard canControl={c.canControl && strBusy === null} />
 
         <Card className="lg:col-span-2">
           <CardHeader>

@@ -149,7 +149,7 @@ public sealed class SystemService : IDisposable
     private static int? Valid(int? intValue, int intMin, int intMax) => intValue >= intMin && intValue <= intMax ? intValue : null;
 
     // DSTS quạt trả đơn vị 100 RPM (như G-Helper); âm → không đọc được
-    private static int? FanRpm(int? intRaw)
+    internal static int? FanRpm(int? intRaw)
     {
         if (intRaw == null) return null;
         int intValue = intRaw.Value < 0 ? intRaw.Value + 65536 : intRaw.Value;

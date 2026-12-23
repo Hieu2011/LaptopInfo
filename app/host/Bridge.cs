@@ -77,6 +77,14 @@ public sealed class Bridge : IDisposable
                 return _objControl.SetGpu(Bool(objArgs, "eco"));
             case "control.takeover":
                 return _objControl.Takeover(Bool(objArgs, "on"));
+            case "fan.get":
+                return _objControl.GetFan();
+            case "fan.kind":
+                return _objControl.SetFanKind(Int(objArgs, "mode", -1), Int(objArgs, "kind", -1));
+            case "fan.save":
+                return _objControl.SaveFan(Int(objArgs, "mode", -1), Ints(objArgs, "cpu"), Ints(objArgs, "gpu"));
+            case "fan.unlock":
+                return _objControl.UnlockFan();
             case "cleaner.scan":
                 return _objCleaner.Scan();
             case "cleaner.clean":
@@ -116,7 +124,9 @@ public sealed class Bridge : IDisposable
 
     private static string Str(JsonElement obj, string strKey) => obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(strKey, out JsonElement v) ? v.GetString() ?? "" : "";
     private static bool Bool(JsonElement obj, string strKey) => obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(strKey, out JsonElement v) && v.ValueKind == JsonValueKind.True;
-    private static int Int(JsonElement obj, string strKey) => obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(strKey, out JsonElement v) && v.TryGetInt32(out int i) ? i : 0;
+    private static int[] Ints(JsonElement obj, string strKey) => obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(strKey, out JsonElement v) && v.ValueKind == JsonValueKind.Array
+        ? v.EnumerateArray().Select(e => e.TryGetInt32(out int i) ? i : -1).ToArray() : [];
+    private static int Int(JsonElement obj, string strKey, int intDefault = 0) => obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(strKey, out JsonElement v) && v.TryGetInt32(out int i) ? i : intDefault;
 
     public void Dispose()
     {

@@ -13,10 +13,17 @@ public sealed record ControlInfo(
     bool? Overdrive, int? ScreenHz, List<int> ScreenHzList, bool? Eco, string GpuPower, int GpuProblem, string? GpuBlock,
     List<ModeSetting> Modes, int CurrentBoost, int CurrentWinPower, int MinWatt, int MaxWatt);
 
+public sealed record FanLine(int[] Factory, int[] Cooler, int[] Custom, int[] Min);
+public sealed record FanMode(int Mode, string Name, int Kind, FanLine Cpu, FanLine Gpu);
+public sealed record FanInfo(bool Supported, bool CanControl, bool Guarded, bool Locked, int Mode, int[] Temps, List<FanMode> Modes, int? CpuC, int? GpuC, int? CpuRpm, int? GpuRpm);
+
 internal sealed class ControlService(AsusAcpi objAcpi)
 {
     private const string GH_TASK = "GHelper";
-    private readonly MachineControl _objControl = new(objAcpi);
+    private readonly MachineControl _objControl = new(objAcpi) { HasFanGuard = () => AgentLink.IsRunning };
+    private Dictionary<int, (FanFactory Cpu, FanFactory Gpu)>? _dicFan;
+    private long _intGpuAt = -60_000;
+    private int? _intGpuC;
     private readonly object _objLock = new();
 
     /// <summary>Cấu hình đang có hiệu lực: của LaptopCare, hoặc đọc từ G-Helper khi G-Helper còn điều khiển.</summary>
@@ -103,6 +110,93 @@ internal sealed class ControlService(AsusAcpi objAcpi)
         }
     }
 
+    // ---- Quạt ----
+
+    public FanInfo GetFan()
+    {
+        ControlConfig objCfg = Effective();
+        Dictionary<int, (FanFactory Cpu, FanFactory Gpu)>? dic = Factory();
+        FanLine Line(int intMode, bool boolGpu, FanFactory obj) => new(obj.Duty, FanCurve.Cooler(obj), FanCurve.Saved(objCfg, intMode, boolGpu, obj) ?? obj.Duty, obj.Min);
+        List<FanMode> lst = dic == null ? [] : new[] { 2, 0, 1 }.Select(i => new FanMode(i, MachineControl.ARR_MODE[i], FanCurve.Kind(objCfg, i), Line(i, false, dic[i].Cpu), Line(i, true, dic[i].Gpu))).ToList();
+        if (Environment.TickCount64 - _intGpuAt > 30_000) // hỏi thưa cho card còn ngủ được
+        {
+            _intGpuAt = Environment.TickCount64;
+            _intGpuC = DgpuInfo.GetState() is { Power: "on", Problem: 0 } ? DgpuInfo.Read().TempC : null;
+        }
+        int? intCpu = objAcpi.DeviceGet(AsusAcpi.TEMP_CPU);
+        return new FanInfo(dic != null, MachineControl.CanControl(objCfg), AgentLink.IsRunning, FanCurve.IsLocked(objCfg), objCfg.Mode(PowerPlan.IsAc()), FanCurve.TEMPS, lst,
+            intCpu is > 0 and < 120 ? intCpu : null, _intGpuC, SystemService.FanRpm(objAcpi.DeviceGet(AsusAcpi.FAN_CPU)), SystemService.FanRpm(objAcpi.DeviceGet(AsusAcpi.FAN_GPU)));
+    }
+
+    public FanInfo SetFanKind(int intMode, int intKind)
+    {
+        CheckMode(intMode);
+        if (intKind is not (FanCurve.FACTORY or FanCurve.COOLER)) throw new ArgumentException("Kiểu quạt không hợp lệ");
+        return ApplyFan(intMode, intKind, c => c.Set($"fan_{intMode}", intKind));
+    }
+
+    public FanInfo SaveFan(int intMode, int[] arrCpu, int[] arrGpu)
+    {
+        CheckMode(intMode);
+        if (Factory() is not { } dic) throw new InvalidOperationException("BIOS không hỗ trợ chỉnh quạt");
+        if (FanCurve.Validate(arrCpu, dic[intMode].Cpu) is string strCpu) throw new ArgumentException("Quạt CPU, " + strCpu);
+        if (FanCurve.Validate(arrGpu, dic[intMode].Gpu) is string strGpu) throw new ArgumentException("Quạt GPU, " + strGpu);
+        return ApplyFan(intMode, FanCurve.CUSTOM, c =>
+        {
+            FanCurve.Save(c, intMode, false, arrCpu);
+            FanCurve.Save(c, intMode, true, arrGpu);
+            c.Set($"fan_{intMode}", FanCurve.CUSTOM);
+        });
+    }
+
+    /// <summary>Anh đã xem cảnh báo quạt đứng → cho chỉnh lại (mọi chế độ vẫn đang theo hãng).</summary>
+    public FanInfo UnlockFan()
+    {
+        lock (_objLock)
+        {
+            EnsureControl();
+            ControlConfig.Update(c => c.Set("fan_lock", 0));
+            AgentLink.Reload();
+            return GetFan();
+        }
+    }
+
+    private FanInfo ApplyFan(int intMode, int intKind, Action<ControlConfig> fnChange)
+    {
+        lock (_objLock)
+        {
+            EnsureControl();
+            if (intKind != FanCurve.FACTORY)
+            {
+                if (Factory() == null) throw new InvalidOperationException("BIOS không hỗ trợ chỉnh quạt");
+                if (FanCurve.IsLocked(ControlConfig.Load())) throw new InvalidOperationException("Phần chỉnh quạt đang khoá vì lần trước quạt đứng lúc máy nóng");
+                if (!AgentLink.IsRunning) throw new InvalidOperationException("Phần chạy nền chưa bật nên không có gì canh quạt, chưa chỉnh được");
+            }
+            ControlConfig objCfg = ControlConfig.Update(fnChange);
+            if (objCfg.Mode(PowerPlan.IsAc()) == intMode && !_objControl.ApplyMode(intMode, objCfg))
+            {
+                ControlConfig.Update(c => c.Set($"fan_{intMode}", FanCurve.FACTORY));
+                AgentLink.Reload();
+                throw new InvalidOperationException("BIOS không nhận đường quạt này, đã về quạt của hãng");
+            }
+            AgentLink.Reload();
+            return GetFan();
+        }
+    }
+
+    // Số của hãng nằm cố định trong BIOS → đọc 1 lần
+    private Dictionary<int, (FanFactory Cpu, FanFactory Gpu)>? Factory()
+    {
+        if (_dicFan != null) return _dicFan;
+        var dic = new Dictionary<int, (FanFactory, FanFactory)>();
+        for (int i = 0; i < 3; i++)
+        {
+            if (FanCurve.ReadFactory(objAcpi, i, false) is not { } objCpu || FanCurve.ReadFactory(objAcpi, i, true) is not { } objGpu) return null;
+            dic[i] = (objCpu, objGpu);
+        }
+        return _dicFan = dic;
+    }
+
     public string SetGpu(bool boolEco)
     {
         lock (_objLock)
@@ -131,6 +225,9 @@ internal sealed class ControlService(AsusAcpi objAcpi)
             }
             else
             {
+                ControlConfig objOld = ControlConfig.Load();
+                int intMode = objOld.Mode(PowerPlan.IsAc());
+                if (MachineControl.CanControl(objOld) && _objControl.UsesFanCurve(intMode, objOld)) _objControl.ReleaseFan(intMode);
                 ControlConfig.Update(c => c.Set("enabled", 0));
                 SetGHelperTask(true, true);
             }
@@ -221,6 +318,14 @@ internal static class AgentLink
 {
     private const string CLASS_NAME = "LaptopCare.Agent";
     public static bool IsRunning => FindWindowW(CLASS_NAME, null) != IntPtr.Zero;
+    /// <summary>Mở app mà phần chạy nền đang tắt → bật lên. Agent có mutex nên không chạy 2 bản.</summary>
+    public static void EnsureRunning()
+    {
+        string strExe = Path.Combine(AppContext.BaseDirectory, "LaptopCare.Agent.exe"); // bản dev không có file này
+        if (IsRunning || !File.Exists(strExe)) return;
+        try { Process.Start(new ProcessStartInfo(strExe) { UseShellExecute = true, WorkingDirectory = AppContext.BaseDirectory })?.Dispose(); }
+        catch (System.ComponentModel.Win32Exception) { } // không bật được → trang Điều khiển máy có báo
+    }
     public static void Reload() => PostMessageW(FindWindowW(CLASS_NAME, null), 0x8002, 0, 0);
     /// <summary>Ghi nốt số liệu đang giữ trong RAM ra file trước khi đọc báo cáo.</summary>
     public static void Flush()

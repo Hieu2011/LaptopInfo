@@ -146,8 +146,10 @@ Dự kiến thay trong 10 năm:
 
 ## 12. App LaptopCare
 
-- **Cài / cập nhật:** build web, host, agent (Release) rồi chạy `app\install.ps1`. Gỡ: thêm `-Uninstall`. App nằm ở `%LocalAppData%\Programs\LaptopCare`, số liệu ở `%LocalAppData%\LaptopCare` (nhật ký giữ 90 ngày).
+- **Cài / cập nhật:** sửa code xong chạy `powershell -ExecutionPolicy Bypass -File app\update.ps1` (build web → host → agent rồi cài; app vẫn mở được lúc build, build lỗi thì bản đang dùng giữ nguyên). Gỡ: `app\install.ps1 -Uninstall`. App nằm ở `%LocalAppData%\Programs\LaptopCare`, số liệu ở `%LocalAppData%\LaptopCare` (nhật ký giữ 90 ngày).
 - **Quyền điều khiển:** mặc định chỉ xem, G-Helper vẫn điều khiển. Bấm "Dùng LaptopCare" ở trang Điều khiển máy thì app thoát G-Helper và tắt tự chạy của nó; bấm "Trả lại G-Helper" để quay về. Không bao giờ để 2 app cùng ghi.
 - **Thử 1–2 tuần, giữ G-Helper còn cài.** Ổn hết (phím Fn, sạc 60%, Eco ↔ Standard, sau Sleep) mới tính chuyện gỡ G-Helper.
 - **Số W và tiền điện là ước tính** (lệch khoảng 10–15%, chưa gồm màn rời), giá EVN 5 bậc từ 01/11/2026.
-- **Chưa làm:** chỉnh đường cong quạt (để hãng tự lo).
+- **Quạt (23/12):** thẻ Quạt ở trang Điều khiển máy, chọn riêng từng chế độ: Theo hãng (mặc định), Mát hơn, Tự chỉnh. Khuyên dùng: Silent để Theo hãng, Balanced dùng Mát hơn khi build / chơi game. App chỉ gửi đường quạt 8 điểm qua driver ASUS (cùng lệnh G-Helper dùng), không nạp hay sửa BIOS, không cho thấp hơn mức sàn của BIOS.
+- **Canh quạt:** khi dùng quạt không theo hãng, phần chạy nền đo mỗi 15 giây. Từ 75°C mà quạt đứng im 2 lần liền → tự về quạt hãng, khoá phần chỉnh quạt và báo. Tắt phần chạy nền thì quạt cũng về hãng; mở lại app là phần chạy nền tự bật.
+- **Cần thử trên máy thật:** quạt có đổi tốc độ khi chọn Mát hơn; đổi Eco ↔ Standard xong quạt còn quay (máy ASUS khác từng kẹt 0 vòng/phút).

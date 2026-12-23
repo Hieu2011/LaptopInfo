@@ -10,7 +10,7 @@ namespace LaptopCare.Agent;
 
 internal sealed class TrayWindow : IDisposable
 {
-    private const int TIMER_SAMPLE = 1, TIMER_KEYBOARD = 2, TIMER_POWER = 3, TIMER_ECO_FIX = 4;
+    private const int TIMER_SAMPLE = 1, TIMER_KEYBOARD = 2, TIMER_POWER = 3, TIMER_ECO_FIX = 4, TIMER_FAN = 5;
     private const int FLUSH_ROWS = 10; // ghi đĩa mỗi 10 phút → đỡ mòn SSD
     private const int ID_OPEN = 1, ID_EXIT = 2, ID_FULL = 3, ID_ECO = 4, ID_STANDARD = 5, ID_MODE = 10, ID_CHARGE = 100;
     private static readonly string[] ARR_LIGHT = ["Tắt", "Thấp", "Vừa", "Sáng"];
@@ -23,6 +23,8 @@ internal sealed class TrayWindow : IDisposable
     private readonly object _objWork = new();
     private readonly uint _intTaskbarMsg = RegisterWindowMessageW("TaskbarCreated");
     private readonly IntPtr _ptrHwnd, _ptrIcon;
+    private readonly FanWatch _objFan = new();
+    private bool _boolFanTimer;
     private ManagementEventWatcher? _objWatcher;
     private LogRow? _objLast;
     private bool _boolActive, _boolAc = PowerPlan.IsAc(), _boolLightOn = true, _boolResume;
@@ -35,6 +37,7 @@ internal sealed class TrayWindow : IDisposable
         _objControl = new MachineControl(_objAcpi);
         _objSampler = new Sampler(_objAcpi);
         _fnProc = OnMessage;
+        ModernLook();
         IntPtr ptrInst = GetModuleHandleW(null);
         _ptrIcon = LoadIconW(ptrInst, 32512);
         var objClass = new WNDCLASS { lpfnWndProc = Marshal.GetFunctionPointerForDelegate(_fnProc), hInstance = ptrInst, lpszClassName = CLASS_NAME };
@@ -71,7 +74,7 @@ internal sealed class TrayWindow : IDisposable
                 case WM_QUERYENDSESSION: Flush(); return 1;
                 case WM_ENDSESSION: if (ptrW != 0) Flush(); return 0;
                 case WM_CLOSE: DestroyWindow(ptrHwnd); return 0;
-                case WM_DESTROY: Flush(); RemoveIcon(); PostQuitMessage(0); return 0;
+                case WM_DESTROY: ReleaseFan(); Flush(); RemoveIcon(); PostQuitMessage(0); return 0;
             }
             if (intMsg == _intTaskbarMsg) { AddIcon(); return 0; } // Explorer khởi động lại
         }
@@ -91,12 +94,16 @@ internal sealed class TrayWindow : IDisposable
             case TIMER_KEYBOARD:
                 KeyboardIdle();
                 break;
+            case TIMER_FAN:
+                FanCheck();
+                break;
             case TIMER_POWER:
                 KillTimer(_ptrHwnd, TIMER_POWER);
                 bool boolAc = PowerPlan.IsAc();
                 if (_boolActive && (_boolResume || boolAc != _boolAc)) Work(() => _objControl.ApplyAll(ControlConfig.Load()));
                 (_boolAc, _boolResume) = (boolAc, false);
                 SetKeyboardTimer();
+                SetFanTimer();
                 break;
             case TIMER_ECO_FIX:
                 KillTimer(_ptrHwnd, TIMER_ECO_FIX);
@@ -173,7 +180,46 @@ internal sealed class TrayWindow : IDisposable
             Unsubscribe();
         }
         SetKeyboardTimer();
+        SetFanTimer();
         if (boolStart) UpdateTip();
+    }
+
+    // ---- Canh quạt: chỉ chạy khi đang dùng đường quạt do app gửi ----
+
+    private void SetFanTimer()
+    {
+        ControlConfig objCfg = ControlConfig.Load();
+        bool boolWant = _boolActive && (_objFan.IsRescued || _objControl.UsesFanCurve(objCfg.Mode(PowerPlan.IsAc()), objCfg));
+        if (boolWant == _boolFanTimer) return;
+        _boolFanTimer = boolWant;
+        if (boolWant) SetCoalescableTimer(_ptrHwnd, TIMER_FAN, 15_000, IntPtr.Zero, 2_000);
+        else { KillTimer(_ptrHwnd, TIMER_FAN); _objFan.Reset(); }
+    }
+
+    private void FanCheck()
+    {
+        FanAction objAction = _objFan.Step(_objAcpi.DeviceGet(AsusAcpi.TEMP_CPU), _objAcpi.DeviceGet(AsusAcpi.FAN_CPU), _objLast?.GpuC, _objAcpi.DeviceGet(AsusAcpi.FAN_GPU));
+        if (objAction == FanAction.Rescue)
+        {
+            ControlConfig objCfg = ControlConfig.Update(c =>
+            {
+                c.Set("fan_lock", 1);
+                for (int i = 0; i < 3; i++) c.Set($"fan_{i}", FanCurve.FACTORY);
+            });
+            Work(() => _objControl.RescueFan(objCfg.Mode(PowerPlan.IsAc()), objCfg));
+            Balloon("Máy nóng mà quạt không quay. Đã tự về quạt của hãng và khoá phần chỉnh quạt.");
+        }
+        else if (objAction == FanAction.Alert) Balloon("Quạt vẫn không quay dù đã về quạt của hãng. Lưu việc rồi tắt máy, kiểm tra quạt.");
+        SetFanTimer();
+    }
+
+    // Thoát phần chạy nền = không còn gì canh quạt → trả về quạt của hãng
+    private void ReleaseFan()
+    {
+        if (!_boolActive || !_boolFanTimer) return;
+        bool boolLock = Monitor.TryEnter(_objWork, 3000);
+        try { _objControl.ReleaseFan(ControlConfig.Load().Mode(PowerPlan.IsAc())); }
+        finally { if (boolLock) Monitor.Exit(_objWork); }
     }
 
     private void Subscribe()
@@ -248,6 +294,7 @@ internal sealed class TrayWindow : IDisposable
         bool boolAc = PowerPlan.IsAc();
         ControlConfig objCfg = ControlConfig.Update(c => c.Set(boolAc ? "mode_ac" : "mode_dc", intMode));
         Work(() => { if (!_objControl.ApplyMode(intMode, objCfg)) Notify("Máy không nhận chế độ mới"); });
+        SetFanTimer();
         UpdateTip();
     }
 
@@ -330,7 +377,7 @@ internal sealed class TrayWindow : IDisposable
         switch (intId)
         {
             case ID_OPEN: OpenWindow(); break;
-            case ID_EXIT: DestroyWindow(_ptrHwnd); break;
+            case ID_EXIT: ConfirmExit(); break;
             case ID_ECO or ID_STANDARD when _boolActive:
                 Balloon("Đang đổi card rời, chờ vài giây…");
                 Work(() => Notify(_objControl.SetGpu(intId == ID_ECO, ControlConfig.Load())));
@@ -347,7 +394,13 @@ internal sealed class TrayWindow : IDisposable
         }
     }
 
-    private string Summary() => _objLast is LogRow r
+    // Chỉ hỏi khi bấm từ menu; install.ps1 / tắt máy đóng thẳng, không hỏi
+    private void ConfirmExit() => ConfirmDialog.Show(_ptrHwnd, "Thoát phần chạy nền?", (_boolActive
+        ? "Phím Fn, đèn phím, canh quạt và nhật ký nhiệt/điện sẽ ngưng. Quạt trở về theo hãng."
+        : "Nhật ký nhiệt/điện sẽ ngưng ghi.") + "\n\nMở lại LaptopCare là phần này tự bật lại.",
+        "Thoát", "Để chạy tiếp", () => DestroyWindow(_ptrHwnd));
+
+    private string Summary() =>_objLast is LogRow r
         ? $"CPU {r.CpuC?.ToString() ?? "–"}°C · {(r.Ac ? $"~{r.WallW:0} W" : $"pin xả {r.DischargeW:0} W")} · Pin {r.BatteryPct:0}%"
         : "LaptopCare đang chạy";
 

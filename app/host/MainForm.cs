@@ -23,7 +23,7 @@ public sealed class MainForm : Form
         BackColor = Color.FromArgb(10, 10, 10);
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         Controls.Add(_objWeb);
-        Load += async (_, _) => await InitAsync();
+        Load += async (_, _) => { Services.AgentLink.EnsureRunning(); await InitAsync(); };
         Resize += (_, _) => OnResized();
         FormClosed += (_, _) => _objBridge.Dispose();
     }
