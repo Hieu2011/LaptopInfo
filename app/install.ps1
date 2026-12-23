@@ -43,6 +43,7 @@ foreach ($strFile in "$strHost\LaptopCare.exe", "$strHost\wwwroot\index.html", "
     if (-not (Test-Path $strFile)) { throw "Chua build: thieu $strFile" }
 }
 
+$boolOpen = [bool](Get-Process -Name 'LaptopCare' -ErrorAction SilentlyContinue)
 Stop-LaptopCare
 Copy-Build $strHost $strDest '/E'
 Copy-Build $strAgent $strDest '/E'
@@ -67,5 +68,6 @@ $objParam = @{
 }
 $null = Register-ScheduledTask @objParam -Force
 Start-ScheduledTask -TaskName $strTask
+if ($boolOpen) { Start-Process "$strDest\LaptopCare.exe" -WorkingDirectory $strDest } # dang mo thi mo lai
 "Da cai vao $strDest"
 exit 0
