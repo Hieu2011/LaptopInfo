@@ -23,7 +23,12 @@ public sealed class MainForm : Form
         BackColor = Color.FromArgb(10, 10, 10);
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         Controls.Add(_objWeb);
-        Load += async (_, _) => { Services.AgentLink.EnsureRunning(); await InitAsync(); };
+        Load += async (_, _) =>
+        {
+            if (StartPage() is "" or "overview") _objBridge.PrefetchOverview();
+            Services.AgentLink.EnsureRunning();
+            await InitAsync();
+        };
         Resize += (_, _) => OnResized();
         FormClosed += (_, _) => _objBridge.Dispose();
     }
@@ -60,10 +65,12 @@ public sealed class MainForm : Form
         else
         {
             objCore.SetVirtualHostNameToFolderMapping(HOST, Path.Combine(AppContext.BaseDirectory, "wwwroot"), CoreWebView2HostResourceAccessKind.DenyCors);
-            string strPage = Environment.GetCommandLineArgs().SkipWhile(a => a != "--page").Skip(1).FirstOrDefault() ?? "";
+            string strPage = StartPage();
             objCore.Navigate($"https://{HOST}/index.html" + (strPage.Length > 0 ? "#" + Uri.EscapeDataString(strPage) : ""));
         }
     }
+
+    private static string StartPage() => Environment.GetCommandLineArgs().SkipWhile(a => a != "--page").Skip(1).FirstOrDefault() ?? "";
 
     // Thu nhỏ → ẩn WebView (trang dừng cập nhật) + giảm RAM
     private void OnResized()

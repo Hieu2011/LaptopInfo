@@ -22,12 +22,16 @@ public sealed class Bridge : IDisposable
     private readonly AppService _objApps = new();
     private readonly ControlService _objControl;
     private readonly PowerReportService _objReport;
+    private Task<object?>? _objFirstOverview;
 
     public Bridge()
     {
         _objControl = new ControlService(_objAcpi);
         _objReport = new PowerReportService(_objAcpi);
     }
+
+    /// <summary>Lấy sẵn số liệu Tổng quan trong lúc WebView2 đang bật; lần gọi đầu dùng luôn.</summary>
+    public void PrefetchOverview() => _objFirstOverview = Task.Run(() => Dispatch("overview.get", false));
 
     public async Task<string> HandleAsync(string strMessageJson, CancellationToken cancellationToken = default)
     {
@@ -43,7 +47,8 @@ public sealed class Bridge : IDisposable
                 && objParams.TryGetProperty("force", out JsonElement objForce) && objForce.ValueKind == JsonValueKind.True;
 
             JsonElement objArgs = objRoot.TryGetProperty("params", out JsonElement objP) && objP.ValueKind == JsonValueKind.Object ? objP.Clone() : default;
-            object? objResult = await Task.Run<object?>(() => Dispatch(strMethod, boolForce, objArgs, cancellationToken), cancellationToken);
+            Task<object?>? objFirst = strMethod == "overview.get" ? Interlocked.Exchange(ref _objFirstOverview, null) : null;
+            object? objResult = objFirst != null && !boolForce ? await objFirst : await Task.Run<object?>(() => Dispatch(strMethod, boolForce, objArgs, cancellationToken), cancellationToken);
             return JsonSerializer.Serialize(new { id = intId, result = objResult }, JSON);
         }
         catch (Exception ex)
