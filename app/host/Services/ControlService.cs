@@ -9,7 +9,7 @@ namespace LaptopCare.Services;
 public sealed record ModeSetting(int Mode, string Name, int Boost, int WinPower, int Watt);
 public sealed record ControlInfo(
     bool Supported, bool Enabled, bool GHelperRunning, bool GHelperFound, bool AgentRunning, bool CanControl, bool Ac,
-    int Mode, int ChargeLimit, bool ChargeFull, int Keyboard, int KeyboardTimeout, int KeyboardEffect, string KeyboardColor, bool FnLock,
+    int Mode, int ChargeLimit, bool ChargeFull, int Keyboard, int KeyboardTimeout, int KeyboardEffect, string KeyboardColor, bool FnLock, bool FnLockOk,
     bool? Overdrive, int? ScreenHz, List<int> ScreenHzList, bool? Eco, string GpuPower, int GpuProblem, string? GpuBlock,
     List<ModeSetting> Modes, int CurrentBoost, int CurrentWinPower, int MinWatt, int MaxWatt);
 
@@ -43,7 +43,7 @@ internal sealed class ControlService(AsusAcpi objAcpi)
         bool? boolEco = _objControl.GetEco();
         return new ControlInfo(objAcpi.IsOpen, objCfg.Enabled, boolGh, File.Exists(GHelperFile), AgentLink.IsRunning, objCfg.Enabled && !boolGh, boolAc,
             objCfg.Mode(boolAc), objCfg.ChargeLimit, objCfg.ChargeFull, objCfg.Keyboard(boolAc), objCfg.Get("kbd_timeout", 15), objCfg.Get("kbd_effect", 0),
-            $"#{objCfg.Get("kbd_color", 0xFFFFFF) & 0xFFFFFF:x6}", objCfg.Get("fn_lock", 0) == 1,
+            $"#{objCfg.Get("kbd_color", 0xFFFFFF) & 0xFFFFFF:x6}", objCfg.Get("fn_lock", 0) == 1, MachineControl.IsFnLockOk(objCfg),
             _objControl.GetOverdrive(), strScreen == null ? null : LaptopScreen.GetHz(strScreen), strScreen == null ? [] : LaptopScreen.GetSupported(strScreen),
             boolEco, objGpu.Power, objGpu.Problem, boolEco is bool b ? _objControl.GetGpuBlock(!b) : null,
             new[] { 2, 0, 1 }.Select(i => new ModeSetting(i, MachineControl.ARR_MODE[i], objCfg.Get($"boost_{i}", -1), objCfg.Get($"winpower_{i}", -1), objCfg.Get($"watt_{i}", 0))).ToList(),
@@ -83,7 +83,7 @@ internal sealed class ControlService(AsusAcpi objAcpi)
                     boolOk = _objControl.ApplyEffect(ControlConfig.Update(c => c.Set("kbd_color", intValue & 0xFFFFFF)));
                     break;
                 case "fnLock":
-                    boolOk = _objControl.ApplyFnLock(ControlConfig.Update(c => c.Set("fn_lock", intValue == 1 ? 1 : 0)));
+                    boolOk = _objControl.SetFnLock(intValue == 1);
                     break;
                 case "overdrive":
                     boolOk = _objControl.ApplyOverdrive(ControlConfig.Update(c => c.Set("overdrive", intValue == 1 ? 1 : 0)).Get("overdrive", 1) == 1);
@@ -105,7 +105,7 @@ internal sealed class ControlService(AsusAcpi objAcpi)
                 default: throw new ArgumentException($"Cài đặt không hợp lệ: '{strKey}'");
             }
             AgentLink.Reload();
-            if (!boolOk) throw new InvalidOperationException("Máy không nhận lệnh này");
+            if (!boolOk) throw new InvalidOperationException(strKey == "fnLock" ? "Máy này không nhận lệnh đổi Fn Lock" : "Máy không nhận lệnh này");
             return Get();
         }
     }

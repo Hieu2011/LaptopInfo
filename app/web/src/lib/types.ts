@@ -178,6 +178,7 @@ export interface ControlInfo {
   keyboardEffect: number
   keyboardColor: string
   fnLock: boolean
+  fnLockOk: boolean
   overdrive: boolean | null
   screenHz: number | null
   screenHzList: number[]

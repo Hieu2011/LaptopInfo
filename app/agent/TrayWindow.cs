@@ -22,7 +22,7 @@ internal sealed class TrayWindow : IDisposable
     private readonly List<LogRow> _lstRows = [];
     private readonly object _objWork = new();
     private readonly uint _intTaskbarMsg = RegisterWindowMessageW("TaskbarCreated");
-    private readonly IntPtr _ptrHwnd, _ptrIcon;
+    private readonly IntPtr _ptrHwnd, _ptrIcon, _ptrPower;
     private readonly FanWatch _objFan = new();
     private bool _boolFanTimer;
     private ManagementEventWatcher? _objWatcher;
@@ -44,6 +44,9 @@ internal sealed class TrayWindow : IDisposable
         RegisterClassW(ref objClass);
         // Cửa sổ thường nhưng ẩn (không dùng message-only: loại đó không nhận tin tắt máy / nguồn)
         _ptrHwnd = CreateWindowExW(0x80, CLASS_NAME, "LaptopCare Agent", 0x80000000, 0, 0, 0, 0, IntPtr.Zero, IntPtr.Zero, ptrInst, IntPtr.Zero);
+        // Máy ngủ kiểu Modern Standby: đăng ký để chắc chắn nhận tin ngủ / thức
+        _ptrPower = RegisterSuspendResumeNotification(_ptrHwnd, 0);
+        if (_ptrPower == IntPtr.Zero) WriteError(new System.ComponentModel.Win32Exception());
     }
 
     public void Run()
@@ -255,12 +258,14 @@ internal sealed class TrayWindow : IDisposable
     private void OnHotkey(int intId)
     {
         if (!_boolActive) return;
+        bool boolAsus = MachineControl.IsAsusHotkeyRunning();
+        if (boolAsus && MachineControl.IsAsusHotkey(intId)) return; // dịch vụ ASUS đã xử lý phím này
         switch (intId)
         {
             case 174 or 153 or 93 or 157: CycleMode(); break;           // Fn+F5
-            case 197: StepLight(-1); break;                              // Fn+F2
-            case 196: StepLight(1); break;                               // Fn+F3
-            case 199: StepLight(0); break;
+            case 197: StepLight(-1, !boolAsus); break; // Fn+F2
+            case 196: StepLight(1, !boolAsus); break; // Fn+F3
+            case 199: StepLight(0, !boolAsus); break;
             case 16: Work(() => _objControl.Universal(0x10)); break;     // Fn+F7 giảm sáng
             case 32: Work(() => _objControl.Universal(0x20)); break;     // Fn+F8 tăng sáng
             case 107: Press(0x5B, 0x11, 0x87); break;                    // touchpad: Win+Ctrl+F24
@@ -275,9 +280,8 @@ internal sealed class TrayWindow : IDisposable
             case 124: Work(() => Notify(Mic.Toggle() ? "Micro: tắt" : "Micro: bật")); break;
             case 56 or 134 or 139: OpenWindow(); break;                  // phím ROG
             case 78:                                                     // Fn+Esc
-                ControlConfig objCfg = ControlConfig.Update(c => c.Set("fn_lock", c.Get("fn_lock", 0) == 1 ? 0 : 1));
-                Work(() => _objControl.ApplyFnLock(objCfg));
-                Balloon(objCfg.Get("fn_lock", 0) == 1 ? "Fn Lock: bật" : "Fn Lock: tắt");
+                bool boolLock = ControlConfig.Load().Get("fn_lock", 0) != 1;
+                Work(() => Notify(!_objControl.SetFnLock(boolLock) ? "Máy này không nhận lệnh đổi Fn Lock" : boolLock ? "Fn Lock: bật" : "Fn Lock: tắt"));
                 break;
         }
     }
@@ -298,12 +302,12 @@ internal sealed class TrayWindow : IDisposable
         UpdateTip();
     }
 
-    private void StepLight(int intDelta)
+    private void StepLight(int intDelta, bool boolSend)
     {
         bool boolAc = PowerPlan.IsAc();
         ControlConfig objCfg = ControlConfig.Update(c =>
             c.Set(boolAc ? "kbd_ac" : "kbd_dc", intDelta == 0 ? (c.Keyboard(boolAc) + 1) % 4 : Math.Clamp(c.Keyboard(boolAc) + intDelta, 0, 3)));
-        Work(() => _objControl.ApplyKeyboard(objCfg.Keyboard(boolAc)));
+        if (boolSend) Work(() => _objControl.ApplyKeyboard(objCfg.Keyboard(boolAc)));
         Balloon("Đèn phím: " + ARR_LIGHT[objCfg.Keyboard(boolAc)]);
         SetKeyboardTimer();
     }
@@ -460,6 +464,7 @@ internal sealed class TrayWindow : IDisposable
 
     public void Dispose()
     {
+        if (_ptrPower != IntPtr.Zero) UnregisterSuspendResumeNotification(_ptrPower);
         Unsubscribe();
         _objSampler.Dispose();
         _objAcpi.Dispose();

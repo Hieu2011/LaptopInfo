@@ -59,6 +59,8 @@ internal static class Win32
     }
     [DllImport("user32.dll")] private static extern bool SetProcessDpiAwarenessContext(IntPtr ptrContext);
     [DllImport("uxtheme.dll", EntryPoint = "#135")] private static extern int SetPreferredAppMode(int intMode);
+    [DllImport("user32.dll", SetLastError = true)] public static extern IntPtr RegisterSuspendResumeNotification(IntPtr ptrHwnd, uint intFlags);
+    [DllImport("user32.dll")] public static extern bool UnregisterSuspendResumeNotification(IntPtr ptrHandle);
     [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LASTINPUTINFO obj);
     [DllImport("user32.dll")] public static extern void keybd_event(byte intKey, byte intScan, uint intFlags, UIntPtr ptrExtra);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern bool Shell_NotifyIconW(uint intMsg, ref NOTIFYICONDATA obj);

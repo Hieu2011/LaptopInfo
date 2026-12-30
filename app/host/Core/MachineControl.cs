@@ -19,9 +19,17 @@ internal sealed class MachineControl(AsusAcpi objAcpi)
     /// <summary>Có phần chạy nền canh quạt không; không có thì chỉ dùng quạt của hãng.</summary>
     public Func<bool> HasFanGuard { get; init; } = () => true;
 
-    public static bool IsGHelperRunning()
+    public static bool IsGHelperRunning() => IsRunning("GHelper");
+
+    /// <summary>Dịch vụ phím Fn của ASUS (đang tắt trên máy này) có chạy không.</summary>
+    public static bool IsAsusHotkeyRunning() => IsRunning("AsusOptimization");
+
+    /// <summary>Phím dịch vụ ASUS tự xử lý khi nó chạy (cùng danh sách G-Helper bỏ qua).</summary>
+    public static bool IsAsusHotkey(int intId) => intId is 16 or 32 or 51 or 53 or 78 or 107 or 108 or 124 or 126 or 136 or 157;
+
+    private static bool IsRunning(string strName)
     {
-        Process[] arr = Process.GetProcessesByName("GHelper");
+        Process[] arr = Process.GetProcessesByName(strName);
         foreach (Process obj in arr) obj.Dispose();
         return arr.Length > 0;
     }
@@ -37,7 +45,7 @@ internal sealed class MachineControl(AsusAcpi objAcpi)
         ApplyMode(objCfg.Mode(boolAc), objCfg);
         ApplyKeyboard(objCfg.Keyboard(boolAc));
         ApplyEffect(objCfg);
-        ApplyFnLock(objCfg);
+        if (IsFnLockOk(objCfg)) SetFnLock(objCfg.Get("fn_lock", 0) == 1);
         if (LaptopScreen.Find() != null) ApplyOverdrive(objCfg.Get("overdrive", 1) == 1);
     }
 
@@ -113,8 +121,19 @@ internal sealed class MachineControl(AsusAcpi objAcpi)
         return objAcpi.DeviceSet(KBD_RGB, [0xB4, (byte)Math.Clamp(objCfg.Get("kbd_effect", 0), 0, 2), (byte)(intRgb >> 16), (byte)(intRgb >> 8), (byte)intRgb, 0xEB]);
     }
 
-    // Dòng TUF: 1 = F1–F12 cần giữ Fn cho phím media, đảo so với dòng khác
-    public bool ApplyFnLock(ControlConfig objCfg) => objAcpi.DeviceGet(FN_LOCK) >= 0 && objAcpi.DeviceSet(FN_LOCK, objCfg.Get("fn_lock", 0) == 1 ? 0 : 1);
+    /// <summary>false khi firmware đã từ chối lệnh Fn Lock → không gửi lại mỗi lần mở máy / thức dậy.</summary>
+    public static bool IsFnLockOk(ControlConfig objCfg) => objCfg.Get("fn_lock_bad", 0) == 0;
+
+    /// <summary>Dòng TUF: 1 = F1–F12 cần giữ Fn cho phím media, đảo so với dòng khác. Chỉ lưu khi máy nhận.</summary>
+    public bool SetFnLock(bool boolOn)
+    {
+        bool boolOk = objAcpi.DeviceGet(FN_LOCK) >= 0 && objAcpi.DeviceSet(FN_LOCK, boolOn ? 0 : 1);
+        int intOn = boolOn ? 1 : 0, intBad = boolOk ? 0 : 1;
+        ControlConfig objCfg = ControlConfig.Load();
+        if (objCfg.Get("fn_lock_bad", 0) != intBad || boolOk && objCfg.Get("fn_lock", 0) != intOn)
+            ControlConfig.Update(c => { c.Set("fn_lock_bad", intBad); if (boolOk) c.Set("fn_lock", intOn); });
+        return boolOk;
+    }
 
     public bool? GetOverdrive() => objAcpi.DeviceGet(OVERDRIVE_SUPPORT) == 1 ? objAcpi.DeviceGet(OVERDRIVE) == 1 : null;
     public bool ApplyOverdrive(bool boolOn) => GetOverdrive() is bool boolNow && (boolNow == boolOn || objAcpi.DeviceSet(OVERDRIVE, boolOn ? 1 : 0));

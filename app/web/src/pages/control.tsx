@@ -188,8 +188,8 @@ export function ControlPage() {
                 <ColorPicker key={c.keyboardColor} color={c.keyboardColor} disabled={boolOff || c.keyboardEffect === 2} onChange={(v) => set('keyboardColor', v)} />
               </div>
             </Row>
-            <Row title="Fn Lock" hint="Bật: F1–F12 chạy trực tiếp, giữ Fn mới ra phím chức năng">
-              <Toggle label="Fn Lock" checked={c.fnLock} disabled={boolOff} onChange={(v) => set('fnLock', v ? 1 : 0)} />
+            <Row title="Fn Lock" hint={c.fnLockOk ? 'Bật: F1–F12 chạy trực tiếp, giữ Fn mới ra phím chức năng' : 'Máy này không nhận lệnh đổi Fn Lock nên app không bật/tắt được'}>
+              <Toggle label="Fn Lock" checked={c.fnLock} disabled={boolOff || !c.fnLockOk} onChange={(v) => set('fnLock', v ? 1 : 0)} />
             </Row>
           </CardContent>
         </Card>
