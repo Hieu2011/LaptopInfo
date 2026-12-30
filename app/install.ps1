@@ -64,7 +64,8 @@ $objParam = @{
     Action    = New-ScheduledTaskAction -Execute "$strDest\LaptopCare.Agent.exe" -WorkingDirectory $strDest
     Trigger   = $objTrigger
     Principal = New-ScheduledTaskPrincipal -UserId $strUser -LogonType Interactive -RunLevel Limited
-    Settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
+    # Priority 4 = muc thuong; mac dinh 7 la muc thap, app mo tu khay bi cham theo
+    Settings  = New-ScheduledTaskSettingsSet -Priority 4 -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
 }
 $null = Register-ScheduledTask @objParam -Force
 Start-ScheduledTask -TaskName $strTask

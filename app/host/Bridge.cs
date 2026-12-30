@@ -31,7 +31,11 @@ public sealed class Bridge : IDisposable
     }
 
     /// <summary>Lấy sẵn số liệu Tổng quan trong lúc WebView2 đang bật; lần gọi đầu dùng luôn.</summary>
-    public void PrefetchOverview() => _objFirstOverview = Task.Run(() => Dispatch("overview.get", false));
+    public void PrefetchOverview()
+    {
+        _ = Task.Run(_objSystem.WarmPower);
+        _objFirstOverview = Task.Run(() => Dispatch("overview.get", false));
+    }
 
     public async Task<string> HandleAsync(string strMessageJson, CancellationToken cancellationToken = default)
     {

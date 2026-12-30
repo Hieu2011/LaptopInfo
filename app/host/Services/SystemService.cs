@@ -20,7 +20,7 @@ public sealed class SystemService : IDisposable
 {
     private static readonly string[] ARR_GAME_PROCESSES = ["League of Legends", "LeagueClient", "VALORANT-Win64-Shipping", "RiotClientServices", "RiotClientUx"];
     private readonly AsusAcpi _objAcpi = new();
-    private readonly PowerMeter _objPower = new();
+    private readonly Lazy<PowerMeter> _objPower = new(() => new PowerMeter()); // nạp bộ đếm có lúc >1 giây, không tạo ở luồng cửa sổ
     private readonly object _objCpuLock = new();
     private ulong _intLastIdle, _intLastTotal;
     private long _intGpuAt = -10_000;
@@ -134,13 +134,16 @@ public sealed class SystemService : IDisposable
     {
         GpuState objGpu = GetGpu();
         return new OverviewInfo(DateTime.Now.ToString("HH:mm:ss"), GetGHelper(), objGpu, GetSensors(objGpu.DgpuActive),
-            GetMemory(), GetCpuLoad(), GetDisks(), GetGamesRunning(), objBattery, _objPower.Get());
+            GetMemory(), GetCpuLoad(), GetDisks(), GetGamesRunning(), objBattery, _objPower.Value.Get());
     }
+
+    /// <summary>Nạp trước bộ đếm công suất ở luồng phụ.</summary>
+    public void WarmPower() => _ = _objPower.Value;
 
     public void Dispose()
     {
         _objAcpi.Dispose();
-        _objPower.Dispose();
+        if (_objPower.IsValueCreated) _objPower.Value.Dispose();
     }
 
     private static int? GetInt(JsonElement objRoot, string strKey) =>
