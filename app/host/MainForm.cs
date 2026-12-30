@@ -7,7 +7,7 @@ namespace LaptopCare;
 
 public sealed class MainForm : Form
 {
-    private const string HOST = "laptopcare.local";
+    private const string HOST = "laptopcare.example"; // không dùng .local: chờ dò mạng ~2 giây
     private readonly WebView2 _objWeb = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(10, 10, 10) };
     private readonly Bridge _objBridge = new();
 
