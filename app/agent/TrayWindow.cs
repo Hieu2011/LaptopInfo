@@ -4,6 +4,7 @@ using System.Management;
 using System.Runtime.InteropServices;
 using LaptopCare.Core;
 using LaptopCare.Services;
+using static LaptopCare.Agent.QuickPanel;
 using static LaptopCare.Agent.Win32;
 
 namespace LaptopCare.Agent;
@@ -12,7 +13,6 @@ internal sealed class TrayWindow : IDisposable
 {
     private const int TIMER_SAMPLE = 1, TIMER_KEYBOARD = 2, TIMER_POWER = 3, TIMER_ECO_FIX = 4, TIMER_FAN = 5;
     private const int FLUSH_ROWS = 10; // ghi đĩa mỗi 10 phút → đỡ mòn SSD
-    private const int ID_OPEN = 1, ID_EXIT = 2, ID_FULL = 3, ID_ECO = 4, ID_STANDARD = 5, ID_MODE = 10, ID_CHARGE = 100;
     private static readonly string[] ARR_LIGHT = ["Tắt", "Thấp", "Vừa", "Sáng"];
 
     private readonly AsusAcpi _objAcpi = new();
@@ -68,7 +68,8 @@ internal sealed class TrayWindow : IDisposable
             {
                 case WM_TIMER: OnTimer((int)ptrW); return 0;
                 case WM_TRAY:
-                    if ((int)ptrL == WM_LBUTTONUP) OpenWindow();
+                    if ((int)ptrL == WM_LBUTTONUP) ShowPanel();
+                    else if ((int)ptrL == 0x203) { QuickPanel.Close(); OpenWindow(); } // bấm đúp
                     else if ((int)ptrL == WM_RBUTTONUP) ShowMenu();
                     return 0;
                 case WM_RELOAD: CheckOwner(false); UpdateTip(); return 0;
@@ -296,7 +297,7 @@ internal sealed class TrayWindow : IDisposable
                 break;
             case 51 or 53: DefWindowProcW(_ptrHwnd, WM_SYSCOMMAND, 0xF170, 2); break; // tắt màn
             case 124: Work(() => Notify(Mic.Toggle() ? "Micro: tắt" : "Micro: bật")); break;
-            case 56 or 134 or 139: OpenWindow(); break;                  // phím ROG
+            case 56 or 134 or 139: ShowPanel(); break;                   // phím ROG
             case 78:                                                     // Fn+Esc
                 bool boolLock = ControlConfig.Load().Get("fn_lock", 0) != 1;
                 Work(() => Notify(!_objControl.SetFnLock(boolLock) ? "Máy này không nhận lệnh đổi Fn Lock" : boolLock ? "Fn Lock: bật" : "Fn Lock: tắt"));
@@ -359,6 +360,43 @@ internal sealed class TrayWindow : IDisposable
     {
         foreach (byte k in arrKeys) keybd_event(k, 0, 0, 0);
         foreach (byte k in arrKeys.Reverse()) keybd_event(k, 0, 2, 0);
+    }
+
+    // ---- Bảng nhỏ ----
+
+    private void ShowPanel()
+    {
+        CheckOwner(false);
+        QuickPanel.Toggle(_objAcpi, _objLast, PanelNow, OnPanel, WriteError);
+    }
+
+    // G-Helper có thể vừa mở lại → kiểm quyền ngay trước khi gửi lệnh
+    private void OnPanel(int intId)
+    {
+        CheckOwner(false);
+        OnMenu(intId);
+    }
+
+    private PanelState PanelNow()
+    {
+        ControlConfig objCfg = ControlConfig.Load();
+        if (_boolActive) return new PanelState(true, "LaptopCare đang điều khiển máy", objCfg.Mode(PowerPlan.IsAc()), objCfg.ChargeLimit, objCfg.ChargeFull);
+        bool boolGHelper = MachineControl.IsGHelperRunning();
+        string strFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GHelper", "config.json"), strJson = "";
+        try { if (boolGHelper) strJson = File.ReadAllText(strFile); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        return new PanelState(false, boolGHelper ? "G-Helper đang giữ máy, bảng này chỉ xem" : "Đang chỉ xem. Mở đầy đủ để giao quyền",
+            JsonInt(strJson, "performance_mode"), JsonInt(strJson, "charge_limit"), false);
+    }
+
+    // Chỉ cần 2 số → khỏi nạp thư viện JSON
+    private static int JsonInt(string strJson, string strKey)
+    {
+        int i = strJson.IndexOf($"\"{strKey}\":", StringComparison.Ordinal);
+        if (i < 0) return -1;
+        ReadOnlySpan<char> strRest = strJson.AsSpan(i + strKey.Length + 3).TrimStart();
+        int intEnd = strRest.IndexOfAnyExceptInRange('0', '9');
+        return int.TryParse(intEnd < 0 ? strRest : strRest[..intEnd], out int intValue) ? intValue : -1;
     }
 
     // ---- Icon khay + menu ----

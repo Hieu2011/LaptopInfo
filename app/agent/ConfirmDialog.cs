@@ -7,8 +7,8 @@ namespace LaptopCare.Agent;
 internal sealed class ConfirmDialog
 {
     // Màu ARGB lấy từ .dark trong index.css
-    private const uint CARD = 0xFF171717, BORDER = 0xFF2E2E2E, TEXT = 0xFFFAFAFA, MUTED = 0xFFA1A1A1, RING = 0xFF737373;
-    private const uint PRIMARY = 0xFFE5E5E5, PRIMARY_HOVER = 0xFFBCBCBC, DANGER = 0xFFFF6467, DANGER_BG = 0xFF3A2020, DANGER_HOVER = 0xFF4C2829;
+    internal const uint CARD = 0xFF171717, BORDER = 0xFF2E2E2E, TEXT = 0xFFFAFAFA, MUTED = 0xFFA1A1A1, RING = 0xFF737373;
+    internal const uint PRIMARY = 0xFFE5E5E5, PRIMARY_HOVER = 0xFFBCBCBC, DANGER = 0xFFFF6467, DANGER_BG = 0xFF3A2020, DANGER_HOVER = 0xFF4C2829;
     private const int WIDTH = 420, PAD = 24, ICON = 40, BTN_H = 34, NONE = -1, OK = 0, CANCEL = 1;
     private const string CLASS = "LaptopCare.Confirm";
 
@@ -66,7 +66,7 @@ internal sealed class ConfirmDialog
 
     private int S(int i) => i * _intDpi / 96;
     private IntPtr Font(int intPx, int intWeight, string strName) => CreateFontW(-S(intPx), 0, 0, 0, intWeight, 0, 0, 0, 1, 0, 0, 5, 0, strName);
-    private static uint Rgb(uint c) => (c & 0xFF) << 16 | (c & 0xFF00) | (c >> 16 & 0xFF);
+    internal static uint Rgb(uint c) => (c & 0xFF) << 16 | (c & 0xFF00) | (c >> 16 & 0xFF);
 
     private void Open(IntPtr ptrOwner)
     {
@@ -193,14 +193,14 @@ internal sealed class ConfirmDialog
         EndPaint(ptrHwnd, ref objPs);
     }
 
-    private static void Text(IntPtr ptrDc, string strText, IntPtr ptrFont, uint intColor, RECT objRect, uint intFlags)
+    internal static void Text(IntPtr ptrDc, string strText, IntPtr ptrFont, uint intColor, RECT objRect, uint intFlags)
     {
         SelectObject(ptrDc, ptrFont);
         SetTextColor(ptrDc, Rgb(intColor));
         DrawTextW(ptrDc, strText, -1, ref objRect, intFlags | 0x800);
     }
 
-    private static void Round(IntPtr ptrG, RECT r, float fltR, uint intColor)
+    internal static void Round(IntPtr ptrG, RECT r, float fltR, uint intColor)
     {
         float d = fltR * 2, x2 = r.Right - d, y2 = r.Bottom - d;
         GdipCreatePath(0, out IntPtr ptrPath);
@@ -220,48 +220,48 @@ internal sealed class ConfirmDialog
         foreach (IntPtr ptr in new[] { _ptrFontTitle, _ptrFontText, _ptrFontBtn, _ptrFontIcon }) DeleteObject(ptr);
     }
 
-    // ---- Win32 chỉ dùng ở đây ----
+    // ---- Win32 vẽ, dùng chung với QuickPanel ----
 
-    [StructLayout(LayoutKind.Sequential)] private struct RECT { public int Left, Top, Right, Bottom; }
-    [StructLayout(LayoutKind.Sequential)] private struct MONITORINFO { public uint cbSize; public RECT rcMonitor, rcWork; public uint dwFlags; }
-    [StructLayout(LayoutKind.Sequential)] private struct TRACKMOUSEEVENT { public uint cbSize, dwFlags; public IntPtr hwndTrack; public uint dwHoverTime; }
-    [StructLayout(LayoutKind.Sequential)] private struct GDIPLUSSTARTUP { public uint Version; public IntPtr DebugCallback; public int NoThread, NoCodecs; }
-    [StructLayout(LayoutKind.Sequential)] private struct PAINTSTRUCT { public IntPtr hdc; public int fErase; public RECT rcPaint; public int fRestore, fIncUpdate; public long r1, r2, r3, r4; }
+    [StructLayout(LayoutKind.Sequential)] internal struct RECT { public int Left, Top, Right, Bottom; }
+    [StructLayout(LayoutKind.Sequential)] internal struct MONITORINFO { public uint cbSize; public RECT rcMonitor, rcWork; public uint dwFlags; }
+    [StructLayout(LayoutKind.Sequential)] internal struct TRACKMOUSEEVENT { public uint cbSize, dwFlags; public IntPtr hwndTrack; public uint dwHoverTime; }
+    [StructLayout(LayoutKind.Sequential)] internal struct GDIPLUSSTARTUP { public uint Version; public IntPtr DebugCallback; public int NoThread, NoCodecs; }
+    [StructLayout(LayoutKind.Sequential)] internal struct PAINTSTRUCT { public IntPtr hdc; public int fErase; public RECT rcPaint; public int fRestore, fIncUpdate; public long r1, r2, r3, r4; }
 
-    [DllImport("user32.dll")] private static extern IntPtr MonitorFromPoint(POINT objPt, uint intFlags);
-    [DllImport("user32.dll")] private static extern bool GetMonitorInfoW(IntPtr ptrMon, ref MONITORINFO obj);
-    [DllImport("shcore.dll")] private static extern int GetDpiForMonitor(IntPtr ptrMon, int intType, out uint x, out uint y);
-    [DllImport("user32.dll")] private static extern IntPtr LoadCursorW(IntPtr ptrInst, IntPtr ptrName);
-    [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr ptrHwnd, int intCmd);
-    [DllImport("user32.dll")] private static extern bool InvalidateRect(IntPtr ptrHwnd, IntPtr ptrRect, bool boolErase);
-    [DllImport("user32.dll")] private static extern bool TrackMouseEvent(ref TRACKMOUSEEVENT obj);
-    [DllImport("user32.dll")] private static extern IntPtr GetDC(IntPtr ptrHwnd);
-    [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr ptrHwnd, IntPtr ptrDc);
-    [DllImport("user32.dll")] private static extern IntPtr BeginPaint(IntPtr ptrHwnd, out PAINTSTRUCT obj);
-    [DllImport("user32.dll")] private static extern bool EndPaint(IntPtr ptrHwnd, ref PAINTSTRUCT obj);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int DrawTextW(IntPtr ptrDc, string strText, int intLen, ref RECT obj, uint intFlags);
-    [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr ptrHwnd, int intAttr, ref int intValue, int intSize);
-    [DllImport("gdi32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr CreateFontW(int h, int w, int esc, int ori, int weight, uint italic, uint under, uint strike, uint charset, uint outp, uint clip, uint quality, uint pitch, string strFace);
-    [DllImport("gdi32.dll")] private static extern IntPtr CreateCompatibleDC(IntPtr ptrDc);
-    [DllImport("gdi32.dll")] private static extern IntPtr CreateCompatibleBitmap(IntPtr ptrDc, int w, int h);
-    [DllImport("gdi32.dll")] private static extern IntPtr SelectObject(IntPtr ptrDc, IntPtr ptrObj);
-    [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr ptrObj);
-    [DllImport("gdi32.dll")] private static extern bool DeleteDC(IntPtr ptrDc);
-    [DllImport("gdi32.dll")] private static extern int SetBkMode(IntPtr ptrDc, int intMode);
-    [DllImport("gdi32.dll")] private static extern uint SetTextColor(IntPtr ptrDc, uint intColor);
-    [DllImport("gdi32.dll")] private static extern bool BitBlt(IntPtr ptrTo, int x, int y, int w, int h, IntPtr ptrFrom, int sx, int sy, uint intRop);
-    [DllImport("gdiplus.dll")] private static extern int GdiplusStartup(out IntPtr ptrToken, ref GDIPLUSSTARTUP obj, IntPtr ptrOut);
-    [DllImport("gdiplus.dll")] private static extern void GdiplusShutdown(IntPtr ptrToken);
-    [DllImport("gdiplus.dll")] private static extern int GdipCreateFromHDC(IntPtr ptrDc, out IntPtr ptrG);
-    [DllImport("gdiplus.dll")] private static extern int GdipDeleteGraphics(IntPtr ptrG);
-    [DllImport("gdiplus.dll")] private static extern int GdipSetSmoothingMode(IntPtr ptrG, int intMode);
-    [DllImport("gdiplus.dll")] private static extern int GdipSetPixelOffsetMode(IntPtr ptrG, int intMode);
-    [DllImport("gdiplus.dll")] private static extern int GdipGraphicsClear(IntPtr ptrG, uint intColor);
-    [DllImport("gdiplus.dll")] private static extern int GdipCreatePath(int intMode, out IntPtr ptrPath);
-    [DllImport("gdiplus.dll")] private static extern int GdipDeletePath(IntPtr ptrPath);
-    [DllImport("gdiplus.dll")] private static extern int GdipAddPathArc(IntPtr ptrPath, float x, float y, float w, float h, float fltStart, float fltSweep);
-    [DllImport("gdiplus.dll")] private static extern int GdipClosePathFigure(IntPtr ptrPath);
-    [DllImport("gdiplus.dll")] private static extern int GdipCreateSolidFill(uint intColor, out IntPtr ptrBrush);
-    [DllImport("gdiplus.dll")] private static extern int GdipDeleteBrush(IntPtr ptrBrush);
-    [DllImport("gdiplus.dll")] private static extern int GdipFillPath(IntPtr ptrG, IntPtr ptrBrush, IntPtr ptrPath);
+    [DllImport("user32.dll")] internal static extern IntPtr MonitorFromPoint(POINT objPt, uint intFlags);
+    [DllImport("user32.dll")] internal static extern bool GetMonitorInfoW(IntPtr ptrMon, ref MONITORINFO obj);
+    [DllImport("shcore.dll")] internal static extern int GetDpiForMonitor(IntPtr ptrMon, int intType, out uint x, out uint y);
+    [DllImport("user32.dll")] internal static extern IntPtr LoadCursorW(IntPtr ptrInst, IntPtr ptrName);
+    [DllImport("user32.dll")] internal static extern bool ShowWindow(IntPtr ptrHwnd, int intCmd);
+    [DllImport("user32.dll")] internal static extern bool InvalidateRect(IntPtr ptrHwnd, IntPtr ptrRect, bool boolErase);
+    [DllImport("user32.dll")] internal static extern bool TrackMouseEvent(ref TRACKMOUSEEVENT obj);
+    [DllImport("user32.dll")] internal static extern IntPtr GetDC(IntPtr ptrHwnd);
+    [DllImport("user32.dll")] internal static extern int ReleaseDC(IntPtr ptrHwnd, IntPtr ptrDc);
+    [DllImport("user32.dll")] internal static extern IntPtr BeginPaint(IntPtr ptrHwnd, out PAINTSTRUCT obj);
+    [DllImport("user32.dll")] internal static extern bool EndPaint(IntPtr ptrHwnd, ref PAINTSTRUCT obj);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] internal static extern int DrawTextW(IntPtr ptrDc, string strText, int intLen, ref RECT obj, uint intFlags);
+    [DllImport("dwmapi.dll")] internal static extern int DwmSetWindowAttribute(IntPtr ptrHwnd, int intAttr, ref int intValue, int intSize);
+    [DllImport("gdi32.dll", CharSet = CharSet.Unicode)] internal static extern IntPtr CreateFontW(int h, int w, int esc, int ori, int weight, uint italic, uint under, uint strike, uint charset, uint outp, uint clip, uint quality, uint pitch, string strFace);
+    [DllImport("gdi32.dll")] internal static extern IntPtr CreateCompatibleDC(IntPtr ptrDc);
+    [DllImport("gdi32.dll")] internal static extern IntPtr CreateCompatibleBitmap(IntPtr ptrDc, int w, int h);
+    [DllImport("gdi32.dll")] internal static extern IntPtr SelectObject(IntPtr ptrDc, IntPtr ptrObj);
+    [DllImport("gdi32.dll")] internal static extern bool DeleteObject(IntPtr ptrObj);
+    [DllImport("gdi32.dll")] internal static extern bool DeleteDC(IntPtr ptrDc);
+    [DllImport("gdi32.dll")] internal static extern int SetBkMode(IntPtr ptrDc, int intMode);
+    [DllImport("gdi32.dll")] internal static extern uint SetTextColor(IntPtr ptrDc, uint intColor);
+    [DllImport("gdi32.dll")] internal static extern bool BitBlt(IntPtr ptrTo, int x, int y, int w, int h, IntPtr ptrFrom, int sx, int sy, uint intRop);
+    [DllImport("gdiplus.dll")] internal static extern int GdiplusStartup(out IntPtr ptrToken, ref GDIPLUSSTARTUP obj, IntPtr ptrOut);
+    [DllImport("gdiplus.dll")] internal static extern void GdiplusShutdown(IntPtr ptrToken);
+    [DllImport("gdiplus.dll")] internal static extern int GdipCreateFromHDC(IntPtr ptrDc, out IntPtr ptrG);
+    [DllImport("gdiplus.dll")] internal static extern int GdipDeleteGraphics(IntPtr ptrG);
+    [DllImport("gdiplus.dll")] internal static extern int GdipSetSmoothingMode(IntPtr ptrG, int intMode);
+    [DllImport("gdiplus.dll")] internal static extern int GdipSetPixelOffsetMode(IntPtr ptrG, int intMode);
+    [DllImport("gdiplus.dll")] internal static extern int GdipGraphicsClear(IntPtr ptrG, uint intColor);
+    [DllImport("gdiplus.dll")] internal static extern int GdipCreatePath(int intMode, out IntPtr ptrPath);
+    [DllImport("gdiplus.dll")] internal static extern int GdipDeletePath(IntPtr ptrPath);
+    [DllImport("gdiplus.dll")] internal static extern int GdipAddPathArc(IntPtr ptrPath, float x, float y, float w, float h, float fltStart, float fltSweep);
+    [DllImport("gdiplus.dll")] internal static extern int GdipClosePathFigure(IntPtr ptrPath);
+    [DllImport("gdiplus.dll")] internal static extern int GdipCreateSolidFill(uint intColor, out IntPtr ptrBrush);
+    [DllImport("gdiplus.dll")] internal static extern int GdipDeleteBrush(IntPtr ptrBrush);
+    [DllImport("gdiplus.dll")] internal static extern int GdipFillPath(IntPtr ptrG, IntPtr ptrBrush, IntPtr ptrPath);
 }
