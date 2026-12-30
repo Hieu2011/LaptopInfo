@@ -224,6 +224,45 @@ export interface TodayInfo {
   restLearned: boolean
 }
 
+export interface AppItem {
+  name: string
+  title: string
+  count: number
+  cpu: number | null
+  memMB: number
+  /** null = khoá, xem reason */
+  action: 'close' | 'restart' | null
+  reason: string | null
+}
+
+export interface AppsInfo {
+  cpu: number | null
+  usedGB: number
+  totalGB: number
+  topCpu: AppItem[]
+  topMem: AppItem[]
+}
+
+export interface AppPeak {
+  name: string
+  title: string
+  value: number
+}
+
+export interface AppsAt {
+  time: string
+  memPct: number | null
+  cpu: AppPeak[]
+  mem: AppPeak[]
+}
+
+export interface AppCloseResult {
+  /** số tiến trình còn chạy */
+  left: number
+  hadWindow: boolean
+  denied: boolean
+}
+
 export interface ReportDay {
   date: string
   hours: number

@@ -20,6 +20,8 @@ internal sealed class TrayWindow : IDisposable
     private readonly Sampler _objSampler;
     private readonly WndProc _fnProc; // giữ tham chiếu, tránh bị GC thu
     private readonly List<LogRow> _lstRows = [];
+    private readonly AppUsage _objApps = new();
+    private readonly List<AppLogRow> _lstAppRows = [];
     private readonly object _objWork = new();
     private readonly uint _intTaskbarMsg = RegisterWindowMessageW("TaskbarCreated");
     private readonly IntPtr _ptrHwnd, _ptrIcon, _ptrPower;
@@ -125,6 +127,7 @@ internal sealed class TrayWindow : IDisposable
         if (Sampler.LearnRest(objRow, dblRest) is double dblNew && (int)Math.Round(dblNew * 10) != objCfg.Get("rest_dw", 0))
             ControlConfig.Update(c => c.Set("rest_dw", (int)Math.Round(dblNew * 10)));
         _lstRows.Add(objRow);
+        SampleApps();
         if (_lstRows.Count >= FLUSH_ROWS) Flush();
 
         // Sạc đầy 1 lần: đầy hoặc đã rút sạc → tự về mức thường
@@ -141,11 +144,25 @@ internal sealed class TrayWindow : IDisposable
         UpdateTip();
     }
 
+    // Hỏng phần này cũng không được ảnh hưởng nhật ký nhiệt/điện
+    private void SampleApps()
+    {
+        try
+        {
+            AppLogRow objRow = AppLog.ToRow(_objApps.Take());
+            if (_lstAppRows.Count < 600) _lstAppRows.Add(objRow);
+        }
+        catch (InvalidOperationException ex) { WriteError(ex); }
+    }
+
     private void Flush()
     {
-        if (_lstRows.Count == 0) return;
-        try { DayLog.Append(_lstRows); _lstRows.Clear(); }
-        catch (IOException) when (_lstRows.Count < 600) { } // đang bị giữ → lần sau ghi
+        if (_lstRows.Count > 0)
+            try { DayLog.Append(_lstRows); _lstRows.Clear(); }
+            catch (IOException) when (_lstRows.Count < 600) { } // đang bị giữ → lần sau ghi
+        if (_lstAppRows.Count > 0)
+            try { AppLog.Append(_lstAppRows); _lstAppRows.Clear(); }
+            catch (IOException) { }
     }
 
     /// <summary>Mỗi ngày 1 lần: xoá nhật ký cũ, nhắc bảo dưỡng tới hạn.</summary>
@@ -154,6 +171,7 @@ internal sealed class TrayWindow : IDisposable
         if (_dtDaily == DateTime.Today || Environment.TickCount64 < 600_000) return;
         _dtDaily = DateTime.Today;
         DayLog.Cleanup();
+        AppLog.Cleanup();
         int intToday = int.Parse(DateTime.Today.ToString("yyyyMMdd"));
         if (ControlConfig.Load().Get("remind_day", 0) == intToday) return;
         Dictionary<string, DateTime> dic = Maintenance.Load();

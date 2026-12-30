@@ -4,6 +4,7 @@ import { Area, AreaChart, CartesianGrid, Line, LineChart, XAxis, YAxis } from 'r
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@/components/ui/chart'
 import { Skeleton } from '@/components/ui/skeleton'
+import { AppsAtCard, AppsCard } from '@/components/apps-card'
 import { Notice } from '@/components/controls'
 import { StatCard } from '@/components/stat-card'
 import { ErrorBox, PageHeader, fmtNum } from '@/components/status'
@@ -18,10 +19,14 @@ const POWER_CONFIG = { wallW: { label: 'Điện từ ổ cắm (W)', color: 'var
 const TEMP_CONFIG = { cpuC: { label: 'CPU (°C)', color: 'var(--chart-2)' }, gpuC: { label: 'GPU (°C)', color: 'var(--chart-3)' } } satisfies ChartConfig
 const AXIS = { tickLine: false, axisLine: false, tickMargin: 8 } as const
 
-function PowerChart({ data, isLive }: { data: { time: string; wallW: number | null }[]; isLive: boolean }) {
+// Bấm vào biểu đồ → mốc giờ dưới con trỏ
+const pick = (onPick?: (s: string) => void) =>
+  onPick && { onClick: (e: { activeLabel?: string | number }) => e.activeLabel !== undefined && onPick(String(e.activeLabel)), style: { cursor: 'pointer' } }
+
+function PowerChart({ data, isLive, onPick }: { data: { time: string; wallW: number | null }[]; isLive: boolean; onPick?: (s: string) => void }) {
   return (
     <ChartContainer config={POWER_CONFIG} className="h-52 w-full">
-      <AreaChart data={data} margin={{ left: 0, right: 12, top: 8 }}>
+      <AreaChart data={data} margin={{ left: 0, right: 12, top: 8 }} {...pick(onPick)}>
         <CartesianGrid vertical={false} />
         <XAxis dataKey="time" {...AXIS} minTickGap={48} />
         <YAxis {...AXIS} width={44} domain={[0, 'auto']} tickFormatter={(v: number) => `${v} W`} />
@@ -32,11 +37,11 @@ function PowerChart({ data, isLive }: { data: { time: string; wallW: number | nu
   )
 }
 
-function TempChart({ data }: { data: { time: string; cpuC: number | null; gpuC: number | null }[] }) {
+function TempChart({ data, onPick }: { data: { time: string; cpuC: number | null; gpuC: number | null }[]; onPick?: (s: string) => void }) {
   const boolGpu = data.some((d) => d.gpuC !== null) // card ngủ cả buổi → chỉ còn 1 đường, bỏ chú thích
   return (
     <ChartContainer config={TEMP_CONFIG} className="h-52 w-full">
-      <LineChart data={data} margin={{ left: 0, right: 12, top: 8 }}>
+      <LineChart data={data} margin={{ left: 0, right: 12, top: 8 }} {...pick(onPick)}>
         <CartesianGrid vertical={false} />
         <XAxis dataKey="time" {...AXIS} minTickGap={48} />
         <YAxis {...AXIS} width={44} domain={[20, 100]} ticks={[20, 40, 60, 80, 100]} tickFormatter={(v: number) => `${v}°`} />
@@ -55,6 +60,7 @@ export function RealtimePage() {
   const { data: p, error } = useRpc<LivePoint>('live.get', LIVE_MS)
   const { data: t } = useRpc<TodayInfo>('live.today', 60_000)
   const [lstLive, setLive] = useState<LivePoint[]>([])
+  const [strPicked, setPicked] = useState<string | null>(null)
 
   useEffect(() => {
     if (p) setLive((lst) => [...lst.slice(1 - LIVE_POINTS), p])
@@ -83,6 +89,8 @@ export function RealtimePage() {
         </StatCard>
       </div>
 
+      <AppsCard />
+
       <div className="grid gap-4 xl:grid-cols-2">
         <Card>
           <CardHeader><CardTitle>Công suất 3 phút gần nhất</CardTitle><CardDescription>Cập nhật mỗi 2 giây khi mở trang này</CardDescription></CardHeader>
@@ -94,13 +102,14 @@ export function RealtimePage() {
         </Card>
         <Card>
           <CardHeader><CardTitle>Công suất hôm nay</CardTitle><CardDescription>Trung bình mỗi 5 phút · khoảng trống là lúc máy tắt hoặc ngủ</CardDescription></CardHeader>
-          <CardContent>{t && t.points.length > 1 ? <PowerChart data={t.points} isLive={false} /> : <Empty />}</CardContent>
+          <CardContent>{t && t.points.length > 1 ? <PowerChart data={t.points} isLive={false} onPick={setPicked} /> : <Empty />}</CardContent>
         </Card>
         <Card>
           <CardHeader><CardTitle>Nhiệt CPU và card rời hôm nay</CardTitle><CardDescription>Trung bình mỗi 5 phút</CardDescription></CardHeader>
-          <CardContent>{t && t.points.length > 1 ? <TempChart data={t.points} /> : <Empty />}</CardContent>
+          <CardContent>{t && t.points.length > 1 ? <TempChart data={t.points} onPick={setPicked} /> : <Empty />}</CardContent>
         </Card>
       </div>
+      {t && t.points.length > 1 && <AppsAtCard times={t.points.filter((d) => d.wallW !== null).map((d) => d.time)} picked={strPicked} onPick={setPicked} />}
       {t && <p className="text-xs text-muted-foreground">Tiền hôm nay {fmtMoney(t.cost)} tính theo bậc giá chọn ở trang Báo cáo tiền điện.</p>}
     </div>
   )

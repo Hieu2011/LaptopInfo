@@ -19,6 +19,7 @@ public sealed class Bridge : IDisposable
     private readonly AsusAcpi _objAcpi = new();
     private readonly CleanerService _objCleaner = new();
     private readonly MaintenanceService _objMaint = new();
+    private readonly AppService _objApps = new();
     private readonly ControlService _objControl;
     private readonly PowerReportService _objReport;
 
@@ -93,6 +94,16 @@ public sealed class Bridge : IDisposable
                 return _objReport.GetLive();
             case "live.today":
                 return _objReport.GetToday();
+            case "apps.get":
+                return _objApps.Get();
+            case "apps.at":
+                return _objApps.GetAt(Int(objArgs, "minute"), 5);
+            case "apps.close":
+                return await _objApps.CloseAsync(Str(objArgs, "name"), cancellationToken);
+            case "apps.kill":
+                return await _objApps.KillAsync(Str(objArgs, "name"), cancellationToken);
+            case "apps.restartShell":
+                return await _objApps.RestartShellAsync(cancellationToken);
             case "report.get":
                 return _objReport.GetReport(Int(objArgs, "days"));
             case "report.tariff":
