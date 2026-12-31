@@ -6,6 +6,9 @@ namespace LaptopCare.Core;
 internal sealed class ControlConfig
 {
     public static readonly string DIR = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LaptopCare");
+    /// <summary>Tin Windows: phần chạy nền vừa đổi cấu hình → cửa sổ đọc lại ngay.</summary>
+    public const string CHANGED_MESSAGE = "LaptopCare.ConfigChanged";
+    public static Action? Saved { get; set; }
     private static readonly string FILE = Path.Combine(DIR, "control.ini");
     private readonly Dictionary<string, int> _dic = [];
     private readonly Dictionary<string, string> _dicText = []; // giá trị lưu có dấu " đứng đầu
@@ -59,6 +62,7 @@ internal sealed class ControlConfig
             string strTmp = FILE + ".tmp";
             File.WriteAllLines(strTmp, obj._dic.Select(p => $"{p.Key}={p.Value.ToString(CultureInfo.InvariantCulture)}").Concat(obj._dicText.Select(p => $"{p.Key}=\"{p.Value}")));
             File.Move(strTmp, FILE, true);
+            Saved?.Invoke();
             return obj;
         }
         finally { if (boolOwn) objMutex.ReleaseMutex(); }

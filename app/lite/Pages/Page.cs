@@ -25,6 +25,10 @@ internal abstract class Page
     public virtual void Show() { foreach (Poll p in _lstPoll) p.Start(); }
     public virtual void Hide() { foreach (Poll p in _lstPoll) p.Stop(); }
 
+    /// <summary>Phần chạy nền vừa đổi cấu hình (phím Fn, bảng ở khay).</summary>
+    public virtual void Sync() { }
+    protected void RestartAll() { foreach (Poll p in _lstPoll) p.Restart(); }
+
     protected void Changed() => _objCanvas.Changed();
     protected IntPtr Handle => _objCanvas.Handle;
 
@@ -45,6 +49,7 @@ internal abstract class Poll
 {
     public abstract void Start();
     public abstract void Stop();
+    public abstract void Restart();
 }
 
 internal sealed class Rpc<T>(Func<bool, Task<T>> fn, int intMs, Action fnChanged) : Poll where T : class
@@ -69,7 +74,7 @@ internal sealed class Rpc<T>(Func<bool, Task<T>> fn, int intMs, Action fnChanged
     public override void Stop() => _objTimer.Stop();
 
     /// <summary>Tham số đổi → bỏ lần đọc đang bay, đọc lại ngay.</summary>
-    public void Restart() { _intSeq++; _boolBusy = false; Refresh(); }
+    public override void Restart() { _intSeq++; _boolBusy = false; Refresh(); }
 
     public async void Refresh(bool boolForce = false)
     {

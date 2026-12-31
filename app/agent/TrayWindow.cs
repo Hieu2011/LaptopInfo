@@ -24,6 +24,7 @@ internal sealed class TrayWindow : IDisposable
     private readonly List<AppLogRow> _lstAppRows = [];
     private readonly object _objWork = new();
     private readonly uint _intTaskbarMsg = RegisterWindowMessageW("TaskbarCreated");
+    private readonly uint _intChangedMsg = RegisterWindowMessageW(ControlConfig.CHANGED_MESSAGE);
     private readonly IntPtr _ptrHwnd, _ptrIcon, _ptrPower;
     private readonly FanWatch _objFan = new();
     private bool _boolFanTimer;
@@ -32,11 +33,12 @@ internal sealed class TrayWindow : IDisposable
     private bool _boolActive, _boolAc = PowerPlan.IsAc(), _boolLightOn = true, _boolResume, _boolScreen = LaptopScreen.Find() != null;
     private volatile bool _boolEcoWait, _boolEcoTold; // đang chờ tự đổi card / đã báo lý do chưa đổi được
     private DateTime _dtDaily = DateTime.MinValue;
-    private volatile string _strBalloon = "";
+    private volatile string _strBalloon = "", _strOsd = "";
     private long _intLastSleep;
 
     public TrayWindow()
     {
+        ControlConfig.Saved = TellWindow;
         _objControl = new MachineControl(_objAcpi);
         _objSampler = new Sampler(_objAcpi);
         _fnProc = OnMessage;
@@ -83,6 +85,7 @@ internal sealed class TrayWindow : IDisposable
                 case WM_FLUSH: Flush(); return 1;
                 case WM_HOTKEY_EVENT: OnHotkey((int)ptrW); return 0;
                 case WM_BALLOON: Balloon(_strBalloon); return 0;
+                case WM_OSD: Osd.Show(_strOsd); return 0;
                 case WM_DISPLAYCHANGE: SetCoalescableTimer(_ptrHwnd, TIMER_SCREEN, 2_000, IntPtr.Zero, 500); return 0; // chờ Windows sắp màn xong
                 case WM_POWERBROADCAST: OnPower((int)ptrW); return 1;
                 case WM_QUERYENDSESSION: Flush(); return 1;
@@ -364,11 +367,11 @@ internal sealed class TrayWindow : IDisposable
                 Work(() => _objControl.Universal(0x6C));
                 break;
             case 51 or 53: DefWindowProcW(_ptrHwnd, WM_SYSCOMMAND, 0xF170, 2); break; // tắt màn
-            case 124: Work(() => Notify(Mic.Toggle() ? "Micro: tắt" : "Micro: bật")); break;
+            case 124: Work(() => Flash(Mic.Toggle() ? "Micro: tắt" : "Micro: bật")); break;
             case 56 or 134 or 139: ShowPanel(); break;                   // phím ROG
             case 78:                                                     // Fn+Esc
                 bool boolLock = ControlConfig.Load().Get("fn_lock", 0) != 1;
-                Work(() => Notify(!_objControl.SetFnLock(boolLock) ? "Máy này không nhận lệnh đổi Fn Lock" : boolLock ? "Fn Lock: bật" : "Fn Lock: tắt"));
+                Work(() => Flash(!_objControl.SetFnLock(boolLock) ? "Máy này không nhận lệnh đổi Fn Lock" : boolLock ? "Fn Lock: bật" : "Fn Lock: tắt"));
                 break;
         }
     }
@@ -377,7 +380,8 @@ internal sealed class TrayWindow : IDisposable
     {
         int[] arrNext = [1, 2, 0]; // Balanced → Turbo → Silent → Balanced
         SetMode(arrNext[ControlConfig.Load().Mode(PowerPlan.IsAc())]);
-        Balloon("Chế độ: " + MachineControl.ARR_MODE[ControlConfig.Load().Mode(PowerPlan.IsAc())]);
+        Osd.Show("Chế độ: " + MachineControl.ARR_MODE[ControlConfig.Load().Mode(PowerPlan.IsAc())]);
+        QuickPanel.Sync();
     }
 
     private void SetMode(int intMode)
@@ -389,8 +393,12 @@ internal sealed class TrayWindow : IDisposable
         UpdateTip();
     }
 
-    private void StepLight(int intDelta, bool boolSend) =>
-        Balloon("Đèn phím: " + ARR_LIGHT[SetLight(i => intDelta == 0 ? (i + 1) % 4 : i + intDelta, boolSend)]);
+    private void StepLight(int intDelta, bool boolSend)
+    {
+        int intLevel = SetLight(i => intDelta == 0 ? (i + 1) % 4 : i + intDelta, boolSend);
+        Osd.Show("Đèn phím: " + ARR_LIGHT[intLevel], intLevel);
+        QuickPanel.Sync();
+    }
 
     private int SetLight(Func<int, int> fnLevel, bool boolSend)
     {
@@ -405,8 +413,11 @@ internal sealed class TrayWindow : IDisposable
     private void Change(Action fn) => Work(() =>
     {
         try { fn(); }
-        finally { PostMessageW(_ptrHwnd, WM_RELOAD, 0, 0); }
+        finally { PostMessageW(_ptrHwnd, WM_RELOAD, 0, 0); TellWindow(); }
     });
+
+    // Gửi mọi cửa sổ, chỉ cửa sổ LaptopCare hiểu tin này
+    private void TellWindow() => PostMessageW(0xFFFF, _intChangedMsg, 0, 0);
 
     private void SetFanKind(int intKind)
     {
@@ -489,11 +500,12 @@ internal sealed class TrayWindow : IDisposable
     {
         if (Preset.Load(ControlConfig.Load()).Find(p => p.Slot == intSlot) is not { } obj) return;
         if (obj.Eco >= 0) StopAutoEco();
-        Balloon($"Đang chuyển sang {obj.Name}…");
+        Osd.Show($"Đang chuyển sang {obj.Name}…");
         Work(() =>
         {
             Notify(_objControl.ApplyPreset(obj));
             PostMessageW(_ptrHwnd, WM_RELOAD, 0, 0); // cập nhật canh quạt, chữ ở icon
+            TellWindow();
         });
     }
 
@@ -554,7 +566,7 @@ internal sealed class TrayWindow : IDisposable
             case ID_EXIT: ConfirmExit(); break;
             case ID_ECO or ID_STANDARD when _boolActive:
                 if (intId == ID_STANDARD) StopAutoEco(); // anh muốn giữ card
-                Balloon("Đang đổi card rời, chờ vài giây…");
+                Osd.Show("Đang đổi card rời, chờ vài giây…");
                 Work(() => Notify(_objControl.SetGpu(intId == ID_ECO, ControlConfig.Load())));
                 break;
             case ID_FULL when _boolActive:
@@ -605,7 +617,8 @@ internal sealed class TrayWindow : IDisposable
         Shell_NotifyIconW(1, ref obj);
     }
 
-    // Gọi từ luồng phụ → chuyển về luồng cửa sổ
+    // Gọi từ luồng phụ → chuyển về luồng cửa sổ. Flash: ô báo nhanh cho phím vừa bấm; Notify: thông báo Windows cho tin cần đọc kỹ
+    private void Flash(string strText) { _strOsd = strText; PostMessageW(_ptrHwnd, WM_OSD, 0, 0); }
     private void Notify(string strText) { _strBalloon = strText; PostMessageW(_ptrHwnd, WM_BALLOON, 0, 0); }
 
     private static void OpenWindow(string strArgs = "")

@@ -34,6 +34,7 @@ internal sealed class ControlPage : Page
         _objName = Input.Create("preset", "Tên chế độ", Changed, Preset.MAX_NAME);
     }
 
+    public override void Sync() => RestartAll();
     public override void Hide() { base.Hide(); (_objEdit, _objMsg) = (null, null); }
 
     // ---- Lệnh: chỉ gửi khi anh bấm ----

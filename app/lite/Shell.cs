@@ -8,6 +8,7 @@ namespace LaptopCare.Lite;
 
 internal sealed class Shell : Form
 {
+    private static readonly int CHANGED_MESSAGE = (int)RegisterWindowMessageW(Core.ControlConfig.CHANGED_MESSAGE);
     private readonly Api _objApi = new();
     private readonly Canvas _objCanvas = new();
     private readonly Page?[] _arrPage = new Page?[Page.NAV.Length]; // mở tới đâu tạo tới đó
@@ -107,9 +108,11 @@ internal sealed class Shell : Form
     protected override void WndProc(ref Message m)
     {
         if (m.Msg == Program.PAGE_MESSAGE && m.Msg != 0) { Go((int)m.WParam); return; }
+        if (m.Msg == CHANGED_MESSAGE && m.Msg != 0) { if (!_boolMin) Current.Sync(); return; }
         base.WndProc(ref m);
     }
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint RegisterWindowMessageW(string strName);
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr ptrHwnd, int intAttr, ref int intValue, int intSize);
 
