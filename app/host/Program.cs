@@ -23,14 +23,17 @@ internal static class Program
         }
 
         using var objMutex = new Mutex(true, "LaptopCare.Window", out bool boolFirst);
-        if (!boolFirst) { ShowExisting(); return; }
+        if (!boolFirst) { ShowExisting(args is ["--page", "apps"]); return; }
 
         ApplicationConfiguration.Initialize();
         Application.Run(new MainForm());
     }
 
+    /// <summary>Tin nhắn báo cửa sổ đang mở chuyển sang trang "App đang chạy".</summary>
+    internal static int AppsMessage() => (int)RegisterWindowMessageW("LaptopCare.ShowApps");
+
     /// <summary>App đang mở sẵn → đưa cửa sổ cũ lên thay vì mở thêm.</summary>
-    private static void ShowExisting()
+    private static void ShowExisting(bool boolApps)
     {
         foreach (Process objProc in Process.GetProcessesByName("LaptopCare"))
             using (objProc)
@@ -39,9 +42,12 @@ internal static class Program
                 if (ptrHwnd == IntPtr.Zero) continue;
                 if (IsIconic(ptrHwnd)) ShowWindow(ptrHwnd, 9); // SW_RESTORE
                 SetForegroundWindow(ptrHwnd);
+                if (boolApps) PostMessageW(ptrHwnd, AppsMessage(), 0, 0);
             }
     }
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern uint RegisterWindowMessageW(string strName);
+    [DllImport("user32.dll")] private static extern bool PostMessageW(IntPtr ptrHwnd, int intMsg, IntPtr ptrW, IntPtr ptrL);
     [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr ptrHwnd);
     [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr ptrHwnd, int intCmd);
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr ptrHwnd);

@@ -249,6 +249,7 @@ export interface DayPoint {
 export interface TodayInfo {
   kwh: number
   cost: number
+  workCost: number
   hours: number
   points: DayPoint[]
   agentRunning: boolean
@@ -261,17 +262,37 @@ export interface AppItem {
   count: number
   cpu: number | null
   memMB: number
+  /** MB đọc + ghi mỗi giây */
+  ioMB: number | null
+  /** false = Windows và dịch vụ nền */
+  mine: boolean
+  /** Đang giữ card rời */
+  gpu: boolean
   /** null = khoá, xem reason */
   action: 'close' | 'restart' | null
   reason: string | null
+  path: string | null
+  /** Chỉ có với app đang mở xem chi tiết */
+  procs: AppProc[] | null
+}
+
+export interface AppProc {
+  pid: number
+  name: string
+  cpu: number | null
+  memMB: number
+  ioMB: number | null
 }
 
 export interface AppsInfo {
   cpu: number | null
+  /** Xung trung bình cả máy, null khi chưa đọc được */
+  cpuGHz: number | null
+  cpuMaxGHz: number | null
   usedGB: number
   totalGB: number
-  topCpu: AppItem[]
-  topMem: AppItem[]
+  gpuState: 'off' | 'sleep' | 'on'
+  apps: AppItem[]
 }
 
 export interface AppPeak {
@@ -300,6 +321,8 @@ export interface ReportDay {
   batteryHours: number
   kwh: number
   cost: number
+  workCost: number
+  homeCost: number
   avgW: number
   maxW: number
   avgCpuC: number | null
@@ -318,11 +341,15 @@ export interface ReportInfo {
   days: ReportDay[]
   kwh: number
   cost: number
+  workCost: number
+  homeCost: number
   hours: number
   avgCostPerDay: number
   pricePerKwh: number
   tier: number
+  /** 0 = tự tính theo ngày */
   vat: number
+  vatNow: number
   tariffs: Tariff[]
   tariffFrom: string
   agentRunning: boolean

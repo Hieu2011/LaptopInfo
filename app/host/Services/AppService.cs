@@ -1,5 +1,7 @@
 // App đang ăn máy + tắt app: nhờ đóng trước, anh bấm mới buộc tắt; khoá phần của Windows. Author: Nguyễn Trung Hiếu
+using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Text;
 using LaptopCare.Core;
@@ -7,8 +9,13 @@ using LaptopCare.Core;
 namespace LaptopCare.Services;
 
 /// <param name="Action">close = tắt được, restart = khởi động lại (explorer), null = khoá</param>
-public sealed record AppItem(string Name, string Title, int Count, double? Cpu, double MemMB, string? Action, string? Reason);
-public sealed record AppsInfo(double? Cpu, double UsedGB, double TotalGB, List<AppItem> TopCpu, List<AppItem> TopMem);
+/// <param name="Mine">App anh cài / mở; false = Windows và dịch vụ nền</param>
+/// <param name="Procs">Chỉ có với app đang mở xem chi tiết</param>
+public sealed record AppItem(string Name, string Title, int Count, double? Cpu, double MemMB, double? IoMB, bool Mine, bool Gpu, string? Action, string? Reason, string? Path, List<AppProc>? Procs);
+public sealed record AppProc(int Pid, string Name, double? Cpu, double MemMB, double? IoMB);
+/// <param name="GpuState">off = đã ngắt (Eco), sleep = đang ngủ, on = đang thức</param>
+/// <param name="CpuGHz">Xung trung bình cả máy; null khi bộ đếm chưa nạp xong</param>
+public sealed record AppsInfo(double? Cpu, double? CpuGHz, double? CpuMaxGHz, double UsedGB, double TotalGB, string GpuState, List<AppItem> Apps);
 public sealed record AppPeak(string Name, string Title, double Value);
 public sealed record AppsAt(string Time, double? MemPct, List<AppPeak> Cpu, List<AppPeak> Mem);
 /// <param name="Left">Số tiến trình còn chạy</param>
@@ -17,7 +24,7 @@ public sealed record AppCloseResult(int Left, bool HadWindow, bool Denied);
 
 internal sealed class AppService
 {
-    private const int TOP = 5, WAIT_MS = 5000, FORCE_WITHIN_MS = 120_000;
+    private const int TOP = 5, WAIT_MS = 5000, FORCE_WITHIN_MS = 120_000, STALE_MS = 10_000, GPU_MS = 30_000;
     private const string SHELL = "explorer";
     private static readonly Dictionary<string, string> DIC_BLOCK = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -26,7 +33,9 @@ internal sealed class AppService
         ["GHelper"] = "Đang giữ quạt và giới hạn sạc, muốn tắt thì thoát từ icon khay",
         ["vgtray"] = "Chống gian lận của Riot", ["vgc"] = "Chống gian lận của Riot", ["vgm"] = "Chống gian lận của Riot"
     };
+    private static readonly HashSet<string> SET_WINDOWS = new(StringComparer.OrdinalIgnoreCase) { "System", "Registry", "Memory Compression", "Secure System", "csrss", "winlogon", "dwm", "fontdrvhost" };
     private readonly AppUsage _objUsage = new();
+    private readonly CpuClock _objClock = new();
     private readonly object _objLock = new();
     // tên exe → tên dễ đọc
     private readonly Dictionary<string, string> _dicTitle = new(StringComparer.OrdinalIgnoreCase)
@@ -35,20 +44,68 @@ internal sealed class AppService
     };
     private readonly string _strWindows = Environment.GetFolderPath(Environment.SpecialFolder.Windows) + "\\";
     private readonly int _intSession = Process.GetCurrentProcess().SessionId;
+    private readonly ConcurrentDictionary<(int, long), string?> _dicPath = new(); // khớp cả giờ mở nên không nhầm app
+    private readonly ConcurrentDictionary<string, string> _dicIcon = new(StringComparer.OrdinalIgnoreCase);
     private List<AppRow>? _lstLast;
+    private long _intTakenAt, _intGpuAt = -GPU_MS;
+    private HashSet<int> _setGpu = [];
     private (string Name, long At) _objAsked = ("", 0);
 
-    public AppsInfo Get()
+    /// <param name="strOpen">App đang mở xem chi tiết, kèm từng tiến trình</param>
+    public AppsInfo Get(string strOpen)
     {
         lock (_objLock)
         {
-            if (_lstLast == null) { _objUsage.Take(); Thread.Sleep(500); } // cần 2 lần đo mới ra % CPU
+            // Cần 2 lần đo mới ra % CPU; lâu quá không đo thì đo lại từ đầu cho đúng lúc này
+            if (_lstLast == null || Environment.TickCount64 - _intTakenAt > STALE_MS) { _objClock.Take(); _objUsage.Take(); Thread.Sleep(500); }
+            else if (Environment.TickCount64 - _intTakenAt is < 500 and var intAgo) Thread.Sleep(500 - (int)intAgo); // sát quá thì % CPU nhảy lung tung
             List<AppRow> lst = _lstLast = _objUsage.Take();
+            _intTakenAt = Environment.TickCount64;
+            var setLive = lst.SelectMany(a => a.Procs).Select(p => (p.Pid, p.Created)).ToHashSet();
+            foreach ((int, long) objKey in _dicPath.Keys) if (!setLive.Contains(objKey)) _dicPath.TryRemove(objKey, out _);
+            string strGpu = ReadGpu();
             (double dblUsed, double dblTotal, _) = AppUsage.Memory();
-            return new AppsInfo(Math.Round(lst.Sum(a => a.Cpu ?? 0), 1), Math.Round(dblUsed, 1), Math.Round(dblTotal, 1),
-                lst.Where(a => a.Cpu >= 0.1).OrderByDescending(a => a.Cpu).Take(TOP).Select(ToItem).ToList(),
-                lst.OrderByDescending(a => a.MemMB).Take(TOP).Select(ToItem).ToList());
+            (double? dblGHz, double? dblMaxGHz) = _objClock.Get();
+            return new AppsInfo(Math.Round(lst.Sum(a => a.Cpu ?? 0), 1), dblGHz, dblMaxGHz, Math.Round(dblUsed, 1), Math.Round(dblTotal, 1), strGpu,
+                lst.Select(a => ToItem(a, a.Name.Equals(strOpen, StringComparison.OrdinalIgnoreCase))).ToList());
         }
+    }
+
+    /// <summary>Icon của các app đang chạy (PNG base64); app không có icon thì trả chuỗi rỗng.</summary>
+    public Dictionary<string, string> GetIcons(string[] arrNames)
+    {
+        List<AppRow> lst;
+        lock (_objLock) lst = _lstLast ?? [];
+        var dic = new Dictionary<string, string>();
+        foreach (string strName in arrNames)
+            if (lst.Find(a => a.Name.Equals(strName, StringComparison.OrdinalIgnoreCase)) is { } objApp)
+                dic[strName] = MainPath(objApp) is string strPath ? _dicIcon.GetOrAdd(strPath, ReadIcon) : "";
+        return dic;
+    }
+
+    private static string ReadIcon(string strPath)
+    {
+        try
+        {
+            using Icon? objIcon = Icon.ExtractAssociatedIcon(strPath);
+            if (objIcon == null) return "";
+            using Bitmap objBmp = objIcon.ToBitmap();
+            using var objMs = new MemoryStream();
+            objBmp.Save(objMs, ImageFormat.Png);
+            return Convert.ToBase64String(objMs.ToArray());
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or ExternalException or System.ComponentModel.Win32Exception) { return ""; }
+    }
+
+    // Chỉ hỏi driver khi card đang thức và hỏi thưa → card còn ngủ được
+    private string ReadGpu()
+    {
+        DgpuState objState = DgpuInfo.GetState();
+        if (objState is not { Power: "on", Problem: 0 }) { _setGpu = []; _intGpuAt = -GPU_MS; return objState.Power; }
+        if (Environment.TickCount64 - _intGpuAt <= GPU_MS) return "on";
+        _intGpuAt = Environment.TickCount64;
+        if (DgpuInfo.GetProcs() is { } dic) _setGpu = [.. dic.Keys];
+        return "on";
     }
 
     /// <summary>Mức cao nhất của từng app trong khoảng phút, đọc từ nhật ký hôm nay.</summary>
@@ -125,18 +182,26 @@ internal sealed class AppService
 
     // ---- Tiến trình ----
 
-    private AppItem ToItem(AppRow a)
+    private AppItem ToItem(AppRow a, bool boolOpen)
     {
         (string? strAction, string? strReason) = Rule(a);
-        return new AppItem(a.Name, TitleOf(a), a.Procs.Count, a.Cpu is double d ? Math.Round(d, 1) : null, Math.Round(a.MemMB), strAction, strReason);
+        return new AppItem(a.Name, TitleOf(a), a.Procs.Count, Round(a.Cpu, 1), Math.Round(a.MemMB), Round(a.IoMB, 2), IsMine(a), a.Procs.Exists(p => _setGpu.Contains(p.Pid)), strAction, strReason,
+            boolOpen ? MainPath(a) : null,
+            boolOpen ? a.Procs.OrderByDescending(p => p.MemMB).Select(p => new AppProc(p.Pid, PathOf(p) is string s ? Path.GetFileName(s) : p.Name, Round(p.Cpu, 1), Math.Round(p.MemMB, 1), Round(p.IoMB, 2))).ToList() : null);
     }
+
+    private static double? Round(double? dbl, int intDigits) => dbl is double d ? Math.Round(d, intDigits) : null;
+
+    private bool IsMine(AppRow a) => !SET_WINDOWS.Contains(a.Name) && a.Procs.TrueForAll(p => p.Session == _intSession) && MainPath(a)?.StartsWith(_strWindows, StringComparison.OrdinalIgnoreCase) != true;
+
+    // Tiến trình chính mở trước; đúng tên app thì mới lấy (WebView2 mồ côi thì không)
+    private string? MainPath(AppRow a) => a.Procs.OrderBy(p => p.Created).Select(PathOf).FirstOrDefault(s => s != null && Path.GetFileNameWithoutExtension(s).Equals(a.Name, StringComparison.OrdinalIgnoreCase));
 
     private string TitleOf(AppRow a)
     {
         if (_dicTitle.TryGetValue(a.Name, out string? strTitle)) return strTitle;
         strTitle = a.Name;
-        ProcRow? objOwn = a.Procs.MinBy(p => p.Created); // tiến trình chính mở trước
-        if (objOwn != null && PathOf(objOwn) is string strPath && Path.GetFileNameWithoutExtension(strPath).Equals(a.Name, StringComparison.OrdinalIgnoreCase))
+        if (MainPath(a) is string strPath)
             try { if (FileVersionInfo.GetVersionInfo(strPath).FileDescription?.Trim() is { Length: > 0 and <= 48 } s) strTitle = s; }
             catch (FileNotFoundException) { }
         return _dicTitle[a.Name] = strTitle;
@@ -160,7 +225,9 @@ internal sealed class AppService
 
     private bool IsShellUp() => FindWindowW("Shell_TrayWnd", null) != IntPtr.Zero;
 
-    private static string? PathOf(ProcRow p) => Use(p, 0x1000, ptr =>
+    private string? PathOf(ProcRow p) => _dicPath.GetOrAdd((p.Pid, p.Created), _ => ReadPath(p));
+
+    private static string? ReadPath(ProcRow p) => Use(p, 0x1000, ptr =>
     {
         var sb = new StringBuilder(1024);
         int intSize = sb.Capacity;

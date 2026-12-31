@@ -512,6 +512,7 @@ internal sealed class TrayWindow : IDisposable
         AppendMenuW(ptrMenu, intOff | (boolEco == true ? MF_CHECKED : 0), ID_ECO, "Card rời: Eco (tắt)");
         AppendMenuW(ptrMenu, intOff | (boolEco == false ? MF_CHECKED : 0), ID_STANDARD, "Card rời: Standard (bật)");
         AppendMenuW(ptrMenu, MF_SEPARATOR, 0, null);
+        AppendMenuW(ptrMenu, MF_STRING, ID_APPS, "App đang chạy");
         AppendMenuW(ptrMenu, MF_STRING, ID_OPEN, "Mở LaptopCare");
         AppendMenuW(ptrMenu, MF_STRING, ID_EXIT, "Thoát phần chạy nền");
         GetCursorPos(out POINT objPt);
@@ -527,6 +528,7 @@ internal sealed class TrayWindow : IDisposable
         switch (intId)
         {
             case ID_OPEN: OpenWindow(); break;
+            case ID_APPS: OpenWindow("--page apps"); break;
             case ID_EXIT: ConfirmExit(); break;
             case ID_ECO or ID_STANDARD when _boolActive:
                 if (intId == ID_STANDARD) StopAutoEco(); // anh muốn giữ card
@@ -550,7 +552,7 @@ internal sealed class TrayWindow : IDisposable
     private void ConfirmExit() => ConfirmDialog.Show(_ptrHwnd, "Thoát phần chạy nền?", (_boolActive
         ? "Phím Fn, đèn phím, canh quạt và nhật ký nhiệt/điện sẽ ngưng. Quạt trở về theo hãng."
         : "Nhật ký nhiệt/điện sẽ ngưng ghi.") + "\n\nMở lại LaptopCare là phần này tự bật lại.",
-        "Thoát", "Để chạy tiếp", () => DestroyWindow(_ptrHwnd));
+        "Thoát", "Để chạy tiếp", () => { AgentOff.Set(); DestroyWindow(_ptrHwnd); });
 
     private string Summary() =>_objLast is LogRow r
         ? $"CPU {r.CpuC?.ToString() ?? "–"}°C · {(r.Ac ? $"~{r.WallW:0} W" : $"pin xả {r.DischargeW:0} W")} · Pin {r.BatteryPct:0}%"
@@ -578,10 +580,10 @@ internal sealed class TrayWindow : IDisposable
     // Gọi từ luồng phụ → chuyển về luồng cửa sổ
     private void Notify(string strText) { _strBalloon = strText; PostMessageW(_ptrHwnd, WM_BALLOON, 0, 0); }
 
-    private static void OpenWindow()
+    private static void OpenWindow(string strArgs = "")
     {
         string strExe = Path.Combine(AppContext.BaseDirectory, "LaptopCare.exe");
-        if (File.Exists(strExe)) Process.Start(new ProcessStartInfo(strExe) { UseShellExecute = true })?.Dispose();
+        if (File.Exists(strExe)) Process.Start(new ProcessStartInfo(strExe, strArgs) { UseShellExecute = true })?.Dispose();
     }
 
     // Lệnh phần cứng chạy lần lượt ở luồng phụ, không treo icon

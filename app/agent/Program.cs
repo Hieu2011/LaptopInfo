@@ -7,7 +7,7 @@ internal static class Program
     private static void Main()
     {
         using var objMutex = new Mutex(true, "LaptopCare.Agent.Single", out bool boolFirst);
-        if (!boolFirst) return;
+        if (!boolFirst || Core.AgentOff.IsSet) return; // đang chạy rồi, hoặc anh đã tự thoát
         using var objWindow = new TrayWindow();
         objWindow.Run();
         GC.KeepAlive(objMutex);

@@ -1,7 +1,7 @@
-import { BatteryMedium, Brush, CalendarCheck, Gauge, HeartPulse, LayoutDashboard, ReceiptText, SlidersHorizontal, type LucideIcon } from 'lucide-react'
+import { AppWindow, BatteryMedium, Brush, CalendarCheck, Gauge, HeartPulse, LayoutDashboard, ReceiptText, SlidersHorizontal, type LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
-export type PageKey = 'overview' | 'control' | 'battery' | 'health' | 'cleaner' | 'realtime' | 'reports' | 'maintenance'
+export type PageKey = 'overview' | 'control' | 'apps' | 'battery' | 'health' | 'cleaner' | 'realtime' | 'reports' | 'maintenance'
 
 interface NavItem {
   key: PageKey
@@ -12,6 +12,7 @@ interface NavItem {
 export const NAV_ITEMS: NavItem[] = [
   { key: 'overview', label: 'Tổng quan', icon: LayoutDashboard },
   { key: 'control', label: 'Điều khiển máy', icon: SlidersHorizontal },
+  { key: 'apps', label: 'App đang chạy', icon: AppWindow },
   { key: 'battery', label: 'Pin', icon: BatteryMedium },
   { key: 'health', label: 'Sức khoẻ máy', icon: HeartPulse },
   { key: 'cleaner', label: 'Dọn rác', icon: Brush },

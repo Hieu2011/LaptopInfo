@@ -50,11 +50,14 @@ internal static class DgpuInfo
     }) ?? new DgpuReading(null, null);
 
     /// <summary>App (không tính tiến trình Windows) đang giữ card; null = không hỏi được driver.</summary>
-    public static List<string>? GetApps()
+    public static List<string>? GetApps() => GetProcs()?.Values.Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToList();
+
+    /// <summary>Như GetApps nhưng kèm Pid.</summary>
+    public static Dictionary<int, string>? GetProcs()
     {
         return WithNvml(objNv =>
         {
-            var set = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+            var dic = new Dictionary<int, string>();
             foreach (NvProcs fn in new[] { objNv.Graphics, objNv.Compute })
             {
                 uint intCount = 64;
@@ -65,10 +68,10 @@ internal static class DgpuInfo
                     string strName;
                     try { using Process objProc = Process.GetProcessById((int)arr[i].Pid); strName = objProc.ProcessName; }
                     catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { continue; } // vừa thoát
-                    if (!SET_SYSTEM.Contains(strName)) set.Add(strName);
+                    if (!SET_SYSTEM.Contains(strName)) dic[(int)arr[i].Pid] = strName;
                 }
             }
-            return set.ToList();
+            return dic;
         });
     }
 

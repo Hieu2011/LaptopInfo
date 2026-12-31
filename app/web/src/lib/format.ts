@@ -11,3 +11,6 @@ export function fmtBytes(n: number): string {
   if (n >= 1024 ** 2) return `${fmtNum(n / 1024 ** 2)} MB`
   return `${fmtNum(n / 1024)} KB`
 }
+
+export const fmtMB = (n: number) => (n >= 1024 ? `${fmtNum(n / 1024, 1)} GB` : `${fmtNum(n)} MB`)
+export const fmtCpu = (n: number | null) => `${fmtNum(n, 1)}%`

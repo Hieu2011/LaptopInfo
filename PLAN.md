@@ -45,7 +45,7 @@ Lịch dùng:
 | Lúc | Cách dùng |
 |---|---|
 | Mở máy (công ty / nhà) | Bấm nguồn chạy pin → đợi icon G-Helper (hoặc LaptopCare) hiện ở khay hệ thống → rồi mới cắm sạc. |
-| Công ty 8h–16h30 | Silent + Eco, màn laptop 60Hz, cắm sạc (code, build thường vẫn để Silent). Nghỉ trưa gập máy cho Sleep trên bàn. |
+| Công ty 8h–16h30 | Silent + Eco, màn laptop 60Hz, cắm sạc (code, build thường vẫn để Silent). Nghỉ trưa bấm Win + L, để yên 5 phút (cắm sạc) là máy tự Sleep. |
 | Rebuild cả solution / build liên tục thấy chậm | Chuyển Balanced (giữ Eco), xong về Silent. |
 | Tan làm, bỏ balo | Shut down hẳn, chờ quạt dừng rồi mới cất. |
 | Nhà, làm thêm / coi phim | Silent + Eco, màn rời qua Type-C. Mở nắp, kê cao đuôi máy 2–3 cm. |

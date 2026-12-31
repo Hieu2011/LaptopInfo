@@ -426,8 +426,20 @@ internal static class AgentLink
     {
         string strExe = Path.Combine(AppContext.BaseDirectory, "LaptopCare.Agent.exe"); // bản dev không có file này
         if (IsRunning || !File.Exists(strExe)) return;
+        AgentOff.Clear(); // anh mở app = muốn chạy lại
+        if (RunTask()) return;
         try { Process.Start(new ProcessStartInfo(strExe) { UseShellExecute = true, WorkingDirectory = AppContext.BaseDirectory })?.Dispose(); }
         catch (System.ComponentModel.Win32Exception) { } // không bật được → trang Điều khiển máy có báo
+    }
+    // Chạy qua lịch thì Windows biết phần chạy nền đang sống, khỏi gọi thêm bản nữa
+    private static bool RunTask()
+    {
+        try
+        {
+            using Process? obj = Process.Start(new ProcessStartInfo("schtasks.exe", "/run /tn LaptopCare") { UseShellExecute = false, CreateNoWindow = true });
+            return obj != null && obj.WaitForExit(5000) && obj.ExitCode == 0;
+        }
+        catch (System.ComponentModel.Win32Exception) { return false; }
     }
     /// <param name="boolGpuChosen">Anh vừa tự chọn card → phần chạy nền thôi tự đổi lượt này.</param>
     public static void Reload(bool boolGpuChosen = false) => PostMessageW(FindWindowW(CLASS_NAME, null), 0x8002, boolGpuChosen ? 1 : 0, 0);

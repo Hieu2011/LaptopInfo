@@ -44,6 +44,10 @@ foreach ($strFile in "$strHost\LaptopCare.exe", "$strHost\wwwroot\index.html", "
 }
 
 $boolOpen = [bool](Get-Process -Name 'LaptopCare' -ErrorAction SilentlyContinue)
+# Tam ngung lich de Windows khong bat lai giua luc dang chep file; loi giua chung thi mo lich lai
+$objOld = Get-ScheduledTask -TaskName $strTask -ErrorAction SilentlyContinue
+if ($objOld) { $null = $objOld | Disable-ScheduledTask }
+trap { if ($objOld) { $null = $objOld | Enable-ScheduledTask }; break }
 Stop-LaptopCare
 Copy-Build $strHost $strDest '/E'
 Copy-Build $strAgent $strDest '/E'
@@ -59,15 +63,19 @@ $objLink.Save()
 $strUser = "$env:USERDOMAIN\$env:USERNAME"
 $objTrigger = New-ScheduledTaskTrigger -AtLogOn -User $strUser
 $objTrigger.Delay = 'PT10S'
+# Moi 5 phut Windows kiem tra: dang chay thi bo qua, bi vang thi bat lai
+$objWatch = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5)
 $objParam = @{
     TaskName  = $strTask
     Action    = New-ScheduledTaskAction -Execute "$strDest\LaptopCare.Agent.exe" -WorkingDirectory $strDest
-    Trigger   = $objTrigger
+    Trigger   = @($objTrigger, $objWatch)
     Principal = New-ScheduledTaskPrincipal -UserId $strUser -LogonType Interactive -RunLevel Limited
     # Priority 4 = muc thuong; mac dinh 7 la muc thap, app mo tu khay bi cham theo
     Settings  = New-ScheduledTaskSettingsSet -Priority 4 -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
 }
 $null = Register-ScheduledTask @objParam -Force
+$strOff = 'HKCU:\Software\LaptopCare.AgentOff' # dau "da tu thoat", cai lai la chay lai
+if (Test-Path $strOff) { Remove-Item $strOff }
 Start-ScheduledTask -TaskName $strTask
 if ($boolOpen) { Start-Process "$strDest\LaptopCare.exe" -WorkingDirectory $strDest } # dang mo thi mo lai
 "Da cai vao $strDest"

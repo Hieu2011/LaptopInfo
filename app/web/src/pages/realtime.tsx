@@ -4,7 +4,7 @@ import { Area, AreaChart, CartesianGrid, Line, LineChart, XAxis, YAxis } from 'r
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent, type ChartConfig } from '@/components/ui/chart'
 import { Skeleton } from '@/components/ui/skeleton'
-import { AppsAtCard, AppsCard } from '@/components/apps-card'
+import { AppsAtCard } from '@/components/apps-card'
 import { Notice } from '@/components/controls'
 import { StatCard } from '@/components/stat-card'
 import { ErrorBox, PageHeader, fmtNum } from '@/components/status'
@@ -85,11 +85,9 @@ export function RealtimePage() {
           <p className="text-xs text-muted-foreground">{GPU_TEXT[p.dgpu]}{p.gpuW !== null && ` · ${fmtNum(p.gpuW, 1)} W`}</p>
         </StatCard>
         <StatCard icon={<ReceiptText className="size-4" />} title="Tiền điện hôm nay" value={t ? fmtNum(t.cost) : '—'} unit="đ" level="good" levelText={`${fmtNum(t?.hours, 1)} giờ`}>
-          <p className="text-xs text-muted-foreground">{fmtNum(t?.kwh, 2)} kWh{t && !t.restLearned && ' · chạy pin vài phút để app đo chuẩn hơn'}</p>
+          <p className="text-xs text-muted-foreground">{fmtNum(t?.kwh, 2)} kWh{t && ` · ở nhà ${fmtMoney(t.cost - t.workCost)}`}{t && !t.restLearned && ' · chạy pin vài phút để app đo chuẩn hơn'}</p>
         </StatCard>
       </div>
-
-      <AppsCard />
 
       <div className="grid gap-4 xl:grid-cols-2">
         <Card>

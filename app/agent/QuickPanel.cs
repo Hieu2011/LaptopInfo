@@ -14,7 +14,7 @@ internal sealed record PanelState(bool Active, string Note, int Mode, int Charge
 internal sealed class QuickPanel
 {
     // Lệnh dùng chung với menu chuột phải
-    internal const int ID_OPEN = 1, ID_EXIT = 2, ID_FULL = 3, ID_ECO = 4, ID_STANDARD = 5, ID_MODE = 10, ID_PRESET = 20, ID_CHARGE = 100;
+    internal const int ID_OPEN = 1, ID_EXIT = 2, ID_FULL = 3, ID_ECO = 4, ID_STANDARD = 5, ID_APPS = 6, ID_MODE = 10, ID_PRESET = 20, ID_CHARGE = 100;
 
     private const uint BG = 0xFF111111, GROUP = 0xFF1F1F1F, SELECTED = 0xFF404040, HOVER = 0xFF2E2E2E, DISABLED = 0xFF8A8A8A, WARNING = 0xFFFBBF24;
     private const int WIDTH = 360, ROW = 64, PAD = 16, INNER = WIDTH - PAD * 2, REFRESH_MS = 2000, WM_SNAP = 0x8001;

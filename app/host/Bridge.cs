@@ -110,7 +110,9 @@ public sealed class Bridge : IDisposable
             case "live.today":
                 return _objReport.GetToday();
             case "apps.get":
-                return _objApps.Get();
+                return _objApps.Get(Str(objArgs, "open"));
+            case "apps.icons":
+                return _objApps.GetIcons(objArgs.GetProperty("names").EnumerateArray().Select(e => e.GetString() ?? "").ToArray());
             case "apps.at":
                 return _objApps.GetAt(Int(objArgs, "minute"), 5);
             case "apps.close":

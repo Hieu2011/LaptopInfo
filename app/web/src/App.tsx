@@ -1,6 +1,7 @@
-import { useState, type ComponentType } from 'react'
+import { useEffect, useState, type ComponentType } from 'react'
 import { AppSidebar, NAV_ITEMS, type PageKey } from '@/components/app-sidebar'
 import { isHosted } from '@/lib/bridge'
+import { AppsPage } from '@/pages/apps'
 import { BatteryPage } from '@/pages/battery'
 import { CleanerPage } from '@/pages/cleaner'
 import { ControlPage } from '@/pages/control'
@@ -13,6 +14,7 @@ import { ReportsPage } from '@/pages/reports'
 const PAGES: Record<PageKey, ComponentType> = {
   overview: OverviewPage,
   control: ControlPage,
+  apps: AppsPage,
   battery: BatteryPage,
   health: HealthPage,
   cleaner: CleanerPage,
@@ -32,6 +34,13 @@ export default function App() {
     window.history.replaceState(null, '', `#${key}`)
     setPageState(key)
   }
+
+  // Bấm "App đang chạy" ở khay lúc cửa sổ đang mở
+  useEffect(() => {
+    const fnHash = () => setPageState(pageFromHash())
+    window.addEventListener('hashchange', fnHash)
+    return () => window.removeEventListener('hashchange', fnHash)
+  }, [])
 
   const Page = PAGES[page]
 

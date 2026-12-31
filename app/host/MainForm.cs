@@ -10,6 +10,8 @@ public sealed class MainForm : Form
     private const string HOST = "laptopcare.example"; // không dùng .local: chờ dò mạng ~2 giây
     private readonly WebView2 _objWeb = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(10, 10, 10) };
     private readonly Bridge _objBridge = new();
+    private readonly int _intAppsMsg = Program.AppsMessage();
+    private string _strPage = StartPage();
 
     public MainForm()
     {
@@ -25,8 +27,8 @@ public sealed class MainForm : Form
         Controls.Add(_objWeb);
         Load += async (_, _) =>
         {
-            if (StartPage() is "" or "overview") _objBridge.PrefetchOverview();
-            Services.AgentLink.EnsureRunning();
+            if (_strPage is "" or "overview") _objBridge.PrefetchOverview();
+            _ = Task.Run(Services.AgentLink.EnsureRunning);
             await InitAsync();
         };
         Resize += (_, _) => OnResized();
@@ -65,9 +67,20 @@ public sealed class MainForm : Form
         else
         {
             objCore.SetVirtualHostNameToFolderMapping(HOST, Path.Combine(AppContext.BaseDirectory, "wwwroot"), CoreWebView2HostResourceAccessKind.DenyCors);
-            string strPage = StartPage();
-            objCore.Navigate($"https://{HOST}/index.html" + (strPage.Length > 0 ? "#" + Uri.EscapeDataString(strPage) : ""));
+            objCore.Navigate($"https://{HOST}/index.html" + (_strPage.Length > 0 ? "#" + Uri.EscapeDataString(_strPage) : ""));
         }
+    }
+
+    // Bấm "App đang chạy" ở khay lúc cửa sổ đã mở sẵn
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == _intAppsMsg && _intAppsMsg != 0)
+        {
+            _strPage = "apps";
+            _ = _objWeb.CoreWebView2?.ExecuteScriptAsync("location.hash = 'apps'");
+            return;
+        }
+        base.WndProc(ref m);
     }
 
     private static string StartPage() => Environment.GetCommandLineArgs().SkipWhile(a => a != "--page").Skip(1).FirstOrDefault() ?? "";
