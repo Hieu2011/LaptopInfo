@@ -11,7 +11,7 @@ namespace LaptopCare.Agent;
 
 internal sealed class TrayWindow : IDisposable
 {
-    private const int TIMER_SAMPLE = 1, TIMER_KEYBOARD = 2, TIMER_POWER = 3, TIMER_ECO_FIX = 4, TIMER_FAN = 5;
+    private const int TIMER_SAMPLE = 1, TIMER_KEYBOARD = 2, TIMER_POWER = 3, TIMER_ECO_FIX = 4, TIMER_FAN = 5, TIMER_AUTO_ECO = 6, TIMER_SCREEN = 7;
     private const int FLUSH_ROWS = 10; // ghi đĩa mỗi 10 phút → đỡ mòn SSD
     private static readonly string[] ARR_LIGHT = ["Tắt", "Thấp", "Vừa", "Sáng"];
 
@@ -29,7 +29,8 @@ internal sealed class TrayWindow : IDisposable
     private bool _boolFanTimer;
     private ManagementEventWatcher? _objWatcher;
     private LogRow? _objLast;
-    private bool _boolActive, _boolAc = PowerPlan.IsAc(), _boolLightOn = true, _boolResume;
+    private bool _boolActive, _boolAc = PowerPlan.IsAc(), _boolLightOn = true, _boolResume, _boolScreen = LaptopScreen.Find() != null;
+    private volatile bool _boolEcoWait, _boolEcoTold; // đang chờ tự đổi card / đã báo lý do chưa đổi được
     private DateTime _dtDaily = DateTime.MinValue;
     private volatile string _strBalloon = "";
     private long _intLastSleep;
@@ -56,6 +57,7 @@ internal sealed class TrayWindow : IDisposable
         AddIcon();
         SetCoalescableTimer(_ptrHwnd, TIMER_SAMPLE, 60_000, IntPtr.Zero, 5_000);
         CheckOwner(true);
+        TrackAc(ControlConfig.Load().Get("last_ac", -1), _boolAc); // cắm/rút sạc lúc máy tắt
         if (Environment.TickCount64 < 300_000) SetCoalescableTimer(_ptrHwnd, TIMER_ECO_FIX, 25_000, IntPtr.Zero, 1_000);
         while (GetMessageW(out MSG objMsg, IntPtr.Zero, 0, 0) > 0) DispatchMessageW(ref objMsg);
     }
@@ -72,10 +74,15 @@ internal sealed class TrayWindow : IDisposable
                     else if ((int)ptrL == 0x203) { QuickPanel.Close(); OpenWindow(); } // bấm đúp
                     else if ((int)ptrL == WM_RBUTTONUP) ShowMenu();
                     return 0;
-                case WM_RELOAD: CheckOwner(false); UpdateTip(); return 0;
+                case WM_RELOAD:
+                    CheckOwner(false);
+                    if (ptrW == 1) StopAutoEco(); // anh vừa tự chọn card trong cửa sổ app
+                    UpdateTip();
+                    return 0;
                 case WM_FLUSH: Flush(); return 1;
                 case WM_HOTKEY_EVENT: OnHotkey((int)ptrW); return 0;
                 case WM_BALLOON: Balloon(_strBalloon); return 0;
+                case WM_DISPLAYCHANGE: SetCoalescableTimer(_ptrHwnd, TIMER_SCREEN, 2_000, IntPtr.Zero, 500); return 0; // chờ Windows sắp màn xong
                 case WM_POWERBROADCAST: OnPower((int)ptrW); return 1;
                 case WM_QUERYENDSESSION: Flush(); return 1;
                 case WM_ENDSESSION: if (ptrW != 0) Flush(); return 0;
@@ -107,9 +114,19 @@ internal sealed class TrayWindow : IDisposable
                 KillTimer(_ptrHwnd, TIMER_POWER);
                 bool boolAc = PowerPlan.IsAc();
                 if (_boolActive && (_boolResume || boolAc != _boolAc)) Work(() => _objControl.ApplyAll(ControlConfig.Load()));
+                TrackAc(_boolAc ? 1 : 0, boolAc);
                 (_boolAc, _boolResume) = (boolAc, false);
                 SetKeyboardTimer();
                 SetFanTimer();
+                break;
+            case TIMER_SCREEN: // chỉ áp khi màn laptop vừa sáng lại, không đè Hz anh tự chọn
+                KillTimer(_ptrHwnd, TIMER_SCREEN);
+                bool boolScreen = LaptopScreen.Find() != null;
+                if (_boolActive && boolScreen && !_boolScreen) Work(() => _objControl.ApplyScreen(ControlConfig.Load()));
+                _boolScreen = boolScreen;
+                break;
+            case TIMER_AUTO_ECO:
+                AutoEco();
                 break;
             case TIMER_ECO_FIX:
                 KillTimer(_ptrHwnd, TIMER_ECO_FIX);
@@ -204,6 +221,56 @@ internal sealed class TrayWindow : IDisposable
         SetKeyboardTimer();
         SetFanTimer();
         if (boolStart) UpdateTip();
+    }
+
+    // ---- Tự đổi card theo sạc: đồng hồ chỉ chạy lúc đang chờ ----
+
+    /// <summary>Card cần về mức nào với nguồn hiện tại: true Eco, false Standard, null không tự đổi.</summary>
+    private static bool? AutoEcoTarget(bool boolAc) => ControlConfig.Load().Get("auto_eco", 0) switch
+    {
+        1 or 2 when !boolAc => true,
+        2 when boolAc => false, // Optimized
+        _ => null
+    };
+
+    private void TrackAc(int intWas, bool boolNow)
+    {
+        if (intWas == (boolNow ? 1 : 0)) return;
+        ControlConfig.Update(c => c.Set("last_ac", boolNow ? 1 : 0));
+        StopAutoEco();
+        if (intWas < 0 || !_boolActive || AutoEcoTarget(boolNow) == null) return;
+        (_boolEcoWait, _boolEcoTold) = (true, false);
+        SetCoalescableTimer(_ptrHwnd, TIMER_AUTO_ECO, 30_000, IntPtr.Zero, 1_000); // lỏng dây / cắm lại liền thì thôi
+    }
+
+    private void StopAutoEco()
+    {
+        _boolEcoWait = false;
+        KillTimer(_ptrHwnd, TIMER_AUTO_ECO);
+    }
+
+    private void AutoEco()
+    {
+        CheckOwner(false);
+        if (!_boolEcoWait || !_boolActive || AutoEcoTarget(PowerPlan.IsAc()) is not bool boolEco || _objControl.GetEco() == boolEco || _objControl.IsUltimate())
+        {
+            StopAutoEco();
+            return;
+        }
+        SetCoalescableTimer(_ptrHwnd, TIMER_AUTO_ECO, 300_000, IntPtr.Zero, 30_000); // bị chặn thì 5 phút sau thử lại
+        Work(() =>
+        {
+            if (!_boolEcoWait || AutoEcoTarget(PowerPlan.IsAc()) != boolEco) return; // vừa cắm / rút lại
+            string strWhat = boolEco ? "Đã rút sạc" : "Đã cắm sạc";
+            if (_objControl.GetGpuBlock(boolEco) is string strBlock)
+            {
+                if (!_boolEcoTold) Notify($"{strWhat} nhưng chưa {(boolEco ? "về Eco" : "bật card")} được. {strBlock}. App tự thử lại mỗi 5 phút.");
+                _boolEcoTold = true;
+                return;
+            }
+            _boolEcoWait = false; // chỉ gửi 1 lần, lỗi phần cứng thì không lặp lại
+            Notify($"{strWhat}. {_objControl.SetGpu(boolEco, ControlConfig.Load())}");
+        });
     }
 
     // ---- Canh quạt: chỉ chạy khi đang dùng đường quạt do app gửi ----
@@ -380,13 +447,32 @@ internal sealed class TrayWindow : IDisposable
     private PanelState PanelNow()
     {
         ControlConfig objCfg = ControlConfig.Load();
-        if (_boolActive) return new PanelState(true, "LaptopCare đang điều khiển máy", objCfg.Mode(PowerPlan.IsAc()), objCfg.ChargeLimit, objCfg.ChargeFull);
+        if (_boolActive) return new PanelState(true, "LaptopCare đang điều khiển máy", objCfg.Mode(PowerPlan.IsAc()), objCfg.ChargeLimit, objCfg.ChargeFull, PresetNow(objCfg));
         bool boolGHelper = MachineControl.IsGHelperRunning();
         string strFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GHelper", "config.json"), strJson = "";
         try { if (boolGHelper) strJson = File.ReadAllText(strFile); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         return new PanelState(false, boolGHelper ? "G-Helper đang giữ máy, bảng này chỉ xem" : "Đang chỉ xem. Mở đầy đủ để giao quyền",
-            JsonInt(strJson, "performance_mode"), JsonInt(strJson, "charge_limit"), false);
+            JsonInt(strJson, "performance_mode"), JsonInt(strJson, "charge_limit"), false, -1);
+    }
+
+    private int PresetNow(ControlConfig objCfg)
+    {
+        bool? boolEco = _objControl.GetEco();
+        int? intHz = LaptopScreen.Find() is string strScreen ? LaptopScreen.GetHz(strScreen) : null;
+        return Preset.Load(objCfg).Find(p => p.IsActive(objCfg, boolEco, intHz))?.Slot ?? -1;
+    }
+
+    private void SetPreset(int intSlot)
+    {
+        if (Preset.Load(ControlConfig.Load()).Find(p => p.Slot == intSlot) is not { } obj) return;
+        if (obj.Eco >= 0) StopAutoEco();
+        Balloon($"Đang chuyển sang {obj.Name}…");
+        Work(() =>
+        {
+            Notify(_objControl.ApplyPreset(obj));
+            PostMessageW(_ptrHwnd, WM_RELOAD, 0, 0); // cập nhật canh quạt, chữ ở icon
+        });
     }
 
     // Chỉ cần 2 số → khỏi nạp thư viện JSON
@@ -410,7 +496,11 @@ internal sealed class TrayWindow : IDisposable
         AppendMenuW(ptrMenu, MF_GRAYED, 0, Summary());
         if (!_boolActive) AppendMenuW(ptrMenu, MF_GRAYED, 0, objCfg.Enabled ? "G-Helper đang chạy nên LaptopCare chỉ xem" : "Chế độ chỉ xem (G-Helper điều khiển)");
         AppendMenuW(ptrMenu, MF_SEPARATOR, 0, null);
-        int intMode = objCfg.Mode(PowerPlan.IsAc());
+        int intMode = objCfg.Mode(PowerPlan.IsAc()), intPreset = _boolActive ? PresetNow(objCfg) : -1;
+        List<Preset> lstPreset = Preset.Load(objCfg);
+        foreach (Preset p in lstPreset)
+            AppendMenuW(ptrMenu, intOff | (intPreset == p.Slot ? MF_CHECKED : 0), (UIntPtr)(ID_PRESET + p.Slot), p.Name.Replace("&", "&&"));
+        if (lstPreset.Count > 0) AppendMenuW(ptrMenu, MF_SEPARATOR, 0, null);
         foreach (int i in new[] { 2, 0, 1 })
             AppendMenuW(ptrMenu, intOff | (_boolActive && intMode == i ? MF_CHECKED : 0), (UIntPtr)(ID_MODE + i), MachineControl.ARR_MODE[i]);
         AppendMenuW(ptrMenu, MF_SEPARATOR, 0, null);
@@ -439,6 +529,7 @@ internal sealed class TrayWindow : IDisposable
             case ID_OPEN: OpenWindow(); break;
             case ID_EXIT: ConfirmExit(); break;
             case ID_ECO or ID_STANDARD when _boolActive:
+                if (intId == ID_STANDARD) StopAutoEco(); // anh muốn giữ card
                 Balloon("Đang đổi card rời, chờ vài giây…");
                 Work(() => Notify(_objControl.SetGpu(intId == ID_ECO, ControlConfig.Load())));
                 break;
@@ -447,6 +538,7 @@ internal sealed class TrayWindow : IDisposable
                 Work(() => _objControl.ApplyCharge(objFull));
                 break;
             case >= ID_MODE and < ID_MODE + 3 when _boolActive: SetMode(intId - ID_MODE); break;
+            case >= ID_PRESET and < ID_PRESET + Preset.MAX when _boolActive: SetPreset(intId - ID_PRESET); break;
             case > ID_CHARGE when _boolActive:
                 ControlConfig objCfg = ControlConfig.Update(c => { c.Set("charge_limit", intId - ID_CHARGE); c.Set("charge_full", 0); });
                 Work(() => { if (!_objControl.ApplyCharge(objCfg)) Notify("Máy không nhận giới hạn sạc"); });

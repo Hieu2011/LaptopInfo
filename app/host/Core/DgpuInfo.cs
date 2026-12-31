@@ -6,7 +6,7 @@ namespace LaptopCare.Core;
 
 /// <param name="Power">off = đã ngắt (Eco), sleep = bật nhưng đang ngủ, on = đang thức</param>
 internal sealed record DgpuState(string Power, int Problem);
-internal sealed record DgpuReading(double? PowerW, int? TempC);
+internal sealed record DgpuReading(double? PowerW, int? TempC, int? LimitW = null, int? TargetC = null);
 
 internal static class DgpuInfo
 {
@@ -44,7 +44,9 @@ internal static class DgpuInfo
     {
         double? dblW = objNv.PowerUsage(objNv.Device, out uint intMw) == 0 && intMw < 200_000 ? Math.Round(intMw / 1000.0, 1) : null;
         int? intT = objNv.Temperature(objNv.Device, 0, out uint intTemp) == 0 ? (int)intTemp : null;
-        return new DgpuReading(dblW, intT);
+        int? intLimit = objNv.EnforcedLimit(objNv.Device, out uint intMax) == 0 && intMax is > 0 and < 200_000 ? (int)Math.Round(intMax / 1000.0) : null;
+        int? intTarget = objNv.Threshold(objNv.Device, 7, out uint intGoal) == 0 && intGoal is > 0 and < 120 ? (int)intGoal : null; // 7 = ngưỡng card bắt đầu tự giảm
+        return new DgpuReading(dblW, intT, intLimit, intTarget);
     }) ?? new DgpuReading(null, null);
 
     /// <summary>App (không tính tiến trình Windows) đang giữ card; null = không hỏi được driver.</summary>
@@ -118,6 +120,8 @@ internal static class DgpuInfo
         public readonly NvVoid Shutdown = Fn<NvVoid>(ptrLib, "nvmlShutdown");
         public readonly NvHandle Handle = Fn<NvHandle>(ptrLib, "nvmlDeviceGetHandleByIndex_v2");
         public readonly NvUint PowerUsage = Fn<NvUint>(ptrLib, "nvmlDeviceGetPowerUsage");
+        public readonly NvUint EnforcedLimit = Fn<NvUint>(ptrLib, "nvmlDeviceGetEnforcedPowerLimit");
+        public readonly NvTemp Threshold = Fn<NvTemp>(ptrLib, "nvmlDeviceGetTemperatureThreshold");
         public readonly NvTemp Temperature = Fn<NvTemp>(ptrLib, "nvmlDeviceGetTemperature");
         public readonly NvProcs Graphics = Fn<NvProcs>(ptrLib, "nvmlDeviceGetGraphicsRunningProcesses_v3");
         public readonly NvProcs Compute = Fn<NvProcs>(ptrLib, "nvmlDeviceGetComputeRunningProcesses_v3");

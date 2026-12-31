@@ -162,6 +162,18 @@ export interface ModeSetting {
   watt: number
 }
 
+export interface Preset {
+  slot: number
+  name: string
+  mode: number
+  /** -1 giữ nguyên, 0 Standard, 1 Eco */
+  eco: number
+  /** 0 = giữ nguyên */
+  hz: number
+  /** -1 giữ nguyên, 0 theo hãng, 1 mát hơn, 2 tự chỉnh */
+  gpuLimit: number
+}
+
 export interface ControlInfo {
   supported: boolean
   enabled: boolean
@@ -186,6 +198,25 @@ export interface ControlInfo {
   gpuPower: 'off' | 'sleep' | 'on'
   gpuProblem: number
   gpuBlock: string | null
+  /** 0 tắt, 1 rút sạc về Eco, 2 Optimized */
+  autoEco: number
+  gpuLimitOk: boolean
+  gpuLimit: number
+  gpuLimitW: number
+  gpuLimitC: number
+  gpuNowW: number | null
+  gpuNowC: number | null
+  kbdBoot: boolean
+  kbdSleep: boolean
+  kbdShutdown: boolean
+  hzAuto: boolean
+  hzAc: number
+  hzDc: number
+  colorOk: boolean
+  color: number
+  presets: Preset[]
+  /** chế độ nhanh đang khớp với máy, -1 = không có */
+  presetNow: number
   modes: ModeSetting[]
   currentBoost: number
   currentWinPower: number

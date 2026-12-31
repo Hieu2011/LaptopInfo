@@ -1,4 +1,4 @@
-// Tần số quét màn laptop (chỉ màn gắn liền, không đụng màn rời). Author: Nguyễn Trung Hiếu
+// Tần số quét màn laptop (chỉ màn gắn liền) + kiểm màn nào chạy qua card NVIDIA. Author: Nguyễn Trung Hiếu
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -12,12 +12,9 @@ internal static class LaptopScreen
     /// <summary>Tên GDI (\\.\DISPLAYn) của màn laptop; null khi màn đang tắt / gập máy.</summary>
     public static string? Find()
     {
-        if (GetDisplayConfigBufferSizes(2, out uint intPaths, out uint intModes) != 0) return null;
-        byte[] arrPaths = new byte[intPaths * PATH_SIZE], arrModes = new byte[intModes * MODE_SIZE];
-        if (QueryDisplayConfig(2, ref intPaths, arrPaths, ref intModes, arrModes, IntPtr.Zero) != 0) return null;
-        for (int i = 0; i < intPaths; i++)
+        byte[] arrPaths = ReadPaths();
+        for (int intBase = 0; intBase < arrPaths.Length; intBase += PATH_SIZE)
         {
-            int intBase = i * PATH_SIZE;
             uint intTech = BitConverter.ToUInt32(arrPaths, intBase + 36);
             if (intTech is not (0x80000000 or 11 or 6)) continue; // INTERNAL / eDP / LVDS
             byte[] arrName = new byte[84];
@@ -28,6 +25,29 @@ internal static class LaptopScreen
             return Encoding.Unicode.GetString(arrName, 20, 64).TrimEnd('\0');
         }
         return null;
+    }
+
+    /// <summary>Có màn hình đang sáng qua card NVIDIA không (ngắt card là đen màn đó).</summary>
+    public static bool HasNvidiaScreen()
+    {
+        byte[] arrPaths = ReadPaths();
+        for (int intBase = 0; intBase < arrPaths.Length; intBase += PATH_SIZE)
+        {
+            byte[] arrName = new byte[276];
+            BitConverter.GetBytes(4u).CopyTo(arrName, 0); // GET_ADAPTER_NAME
+            BitConverter.GetBytes(276u).CopyTo(arrName, 4);
+            Array.Copy(arrPaths, intBase + 20, arrName, 8, 12); // adapterId + id của cổng ra
+            if (DisplayConfigGetDeviceInfo(arrName) == 0 && Encoding.Unicode.GetString(arrName, 20, 256).Contains("VEN_10DE", StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
+
+    // Các đường màn hình đang sáng; rỗng khi không đọc được
+    private static byte[] ReadPaths()
+    {
+        if (GetDisplayConfigBufferSizes(2, out uint intPaths, out uint intModes) != 0) return [];
+        byte[] arrPaths = new byte[intPaths * PATH_SIZE], arrModes = new byte[intModes * MODE_SIZE];
+        return QueryDisplayConfig(2, ref intPaths, arrPaths, ref intModes, arrModes, IntPtr.Zero) == 0 ? arrPaths[..(int)(intPaths * PATH_SIZE)] : [];
     }
 
     public static int? GetHz(string strDevice)
@@ -48,6 +68,16 @@ internal static class LaptopScreen
                 set.Add(BitConverter.ToInt32(arr, OFS_FREQ));
         return set.ToList();
     }
+
+    /// <summary>Tự đổi Hz theo nguồn điện; màn đang tắt hoặc không có mức đó thì bỏ qua.</summary>
+    public static void ApplyAuto(ControlConfig objCfg)
+    {
+        if (objCfg.Get("hz_auto", 0) != 1 || Find() is not string strDevice) return;
+        int intHz = AutoHz(objCfg, PowerPlan.IsAc());
+        if (GetHz(strDevice) != intHz && GetSupported(strDevice).Contains(intHz)) SetHz(intHz);
+    }
+
+    public static int AutoHz(ControlConfig objCfg, bool boolAc) => objCfg.Get(boolAc ? "hz_ac" : "hz_dc", 60);
 
     public static void SetHz(int intHz)
     {

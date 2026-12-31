@@ -8,15 +8,16 @@ using static LaptopCare.Agent.Win32;
 namespace LaptopCare.Agent;
 
 /// <param name="Mode">0/1/2 như MachineControl.ARR_MODE, -1 = không rõ</param>
-internal sealed record PanelState(bool Active, string Note, int Mode, int Charge, bool ChargeFull);
+/// <param name="Preset">Chế độ nhanh đang khớp, -1 = không có</param>
+internal sealed record PanelState(bool Active, string Note, int Mode, int Charge, bool ChargeFull, int Preset);
 
 internal sealed class QuickPanel
 {
     // Lệnh dùng chung với menu chuột phải
-    internal const int ID_OPEN = 1, ID_EXIT = 2, ID_FULL = 3, ID_ECO = 4, ID_STANDARD = 5, ID_MODE = 10, ID_CHARGE = 100;
+    internal const int ID_OPEN = 1, ID_EXIT = 2, ID_FULL = 3, ID_ECO = 4, ID_STANDARD = 5, ID_MODE = 10, ID_PRESET = 20, ID_CHARGE = 100;
 
     private const uint BG = 0xFF111111, GROUP = 0xFF1F1F1F, SELECTED = 0xFF404040, HOVER = 0xFF2E2E2E, DISABLED = 0xFF8A8A8A, WARNING = 0xFFFBBF24;
-    private const int WIDTH = 360, HEIGHT = 480, PAD = 16, INNER = WIDTH - PAD * 2, REFRESH_MS = 2000, WM_SNAP = 0x8001;
+    private const int WIDTH = 360, ROW = 64, PAD = 16, INNER = WIDTH - PAD * 2, REFRESH_MS = 2000, WM_SNAP = 0x8001;
     private const string CLASS = "LaptopCare.Panel";
 
     private sealed record Snap(LogRow Row, int? CpuFan, int? GpuFan, bool? Eco, double RamPct, double RamUsed, double RamTotal);
@@ -33,6 +34,7 @@ internal sealed class QuickPanel
     private readonly Action<Exception> _fnError;
     private readonly LogRow? _objLast;
     private readonly List<Btn> _lstBtn = [];
+    private readonly List<(string Label, int Y)> _lstGroup = [];
     private readonly object _objLock = new();
     private readonly int _intDpi;
     private readonly IntPtr _ptrFontTitle, _ptrFontBig, _ptrFontMid, _ptrFontText, _ptrFontBtn;
@@ -62,21 +64,26 @@ internal sealed class QuickPanel
         _objState = fnState();
         GetCursorPos(out POINT objPt);
         _intDpi = GetDpiForMonitor(MonitorFromPoint(objPt, 2), 0, out uint intDpi, out _) == 0 ? (int)intDpi : 96;
-        _objSize = new RECT { Right = S(WIDTH), Bottom = S(HEIGHT) };
         _ptrFontTitle = Font(16, 600, "Segoe UI Variable Display");
         _ptrFontBig = Font(25, 600, "Segoe UI Variable Display");
         _ptrFontMid = Font(17, 600, "Segoe UI Variable Display");
         _ptrFontText = Font(12, 400, "Segoe UI Variable Text");
         _ptrFontBtn = Font(13, 600, "Segoe UI Variable Text");
 
-        AddGroup(256, (ID_MODE + 2, MachineControl.ARR_MODE[2]), (ID_MODE, MachineControl.ARR_MODE[0]), (ID_MODE + 1, MachineControl.ARR_MODE[1]));
-        AddGroup(320, (ID_ECO, "Eco (tắt)"), (ID_STANDARD, "Standard (bật)"));
-        AddGroup(384, [.. MachineControl.ARR_CHARGE.Select(i => (ID_CHARGE + i, $"{i}%")), (ID_FULL, "Đầy 1 lần")]);
-        _lstBtn.Add(new Btn(ID_OPEN, "Mở đầy đủ", PAD, 430, INNER, 34));
+        List<Preset> lstPreset = Preset.Load(ControlConfig.Load());
+        if (lstPreset.Count > 0) AddGroup("Chế độ nhanh", [.. lstPreset.Select(p => (ID_PRESET + p.Slot, p.Name))]);
+        AddGroup("Chế độ máy", (ID_MODE + 2, MachineControl.ARR_MODE[2]), (ID_MODE, MachineControl.ARR_MODE[0]), (ID_MODE + 1, MachineControl.ARR_MODE[1]));
+        AddGroup("Card rời", (ID_ECO, "Eco (tắt)"), (ID_STANDARD, "Standard (bật)"));
+        AddGroup("Giới hạn sạc", [.. MachineControl.ARR_CHARGE.Select(i => (ID_CHARGE + i, $"{i}%")), (ID_FULL, "Đầy 1 lần")]);
+        int y = 238 + _lstGroup.Count * ROW;
+        _lstBtn.Add(new Btn(ID_OPEN, "Mở đầy đủ", PAD, y, INNER, 34));
+        _objSize = new RECT { Right = S(WIDTH), Bottom = S(y + 50) };
     }
 
-    private void AddGroup(int y, params (int Id, string Label)[] arr)
+    private void AddGroup(string strLabel, params (int Id, string Label)[] arr)
     {
+        int y = 256 + _lstGroup.Count * ROW;
+        _lstGroup.Add((strLabel, y));
         int intW = (INNER - 4) / arr.Length;
         for (int i = 0; i < arr.Length; i++) _lstBtn.Add(new Btn(arr[i].Id, arr[i].Label, PAD + 2 + i * intW, y + 2, intW, 28));
     }
@@ -181,6 +188,7 @@ internal sealed class QuickPanel
         ID_STANDARD => _objSnap?.Eco == false,
         ID_FULL => _objState.ChargeFull,
         >= ID_MODE and < ID_MODE + 3 => _objState.Mode == obj.Id - ID_MODE,
+        >= ID_PRESET and < ID_PRESET + Core.Preset.MAX => _objState.Preset == obj.Id - ID_PRESET,
         > ID_CHARGE => !_objState.ChargeFull && _objState.Charge == obj.Id - ID_CHARGE,
         _ => false
     };
@@ -251,7 +259,7 @@ internal sealed class QuickPanel
             GdipGraphicsClear(ptrG, BG);
             for (int i = 0; i < 2; i++) Round(ptrG, Box(PAD + i * 168, 62, 160, 84), S(10), GROUP);
             for (int i = 0; i < 3; i++) Round(ptrG, Box(PAD + i * 112, 154, 104, 68), S(10), GROUP);
-            foreach (int y in new[] { 256, 320, 384 }) Round(ptrG, Box(PAD, y, INNER, 32), S(8), GROUP);
+            foreach ((_, int y) in _lstGroup) Round(ptrG, Box(PAD, y, INNER, 32), S(8), GROUP);
             for (int i = 0; i < _lstBtn.Count; i++)
             {
                 Btn b = _lstBtn[i];
@@ -284,7 +292,7 @@ internal sealed class QuickPanel
 
     private void PaintText(IntPtr ptrDc)
     {
-        const uint LEFT = 0x24, CENTER = 0x25, DOTS = 0x8000; // SINGLELINE | VCENTER, + CENTER, END_ELLIPSIS
+        const uint LEFT = 0x24, CENTER = 0x825, DOTS = 0x8000; // SINGLELINE | VCENTER, + CENTER | NOPREFIX, END_ELLIPSIS
         Snap? s = _objSnap;
         LogRow? r = s?.Row ?? _objLast;
         void Line(string strText, IntPtr ptrFont, uint intColor, int x, int y, int w, int h) => Text(ptrDc, strText, ptrFont, intColor, Box(x, y, w, h), LEFT | DOTS);
@@ -313,11 +321,9 @@ internal sealed class QuickPanel
         Tile(1, "Pin", r?.BatteryPct is double p ? $"{p:0}%" : "–", r is { Ac: true } ? r.ChargeW >= 1 ? $"đang sạc {r.ChargeW:0} W" : "cắm điện" : "chạy pin");
         Tile(2, "RAM", s == null ? "–" : $"{s.RamPct:0}%", s == null ? "" : $"{Num(s.RamUsed)}/{Num(s.RamTotal)} GB");
 
-        Line("Chế độ máy", _ptrFontText, MUTED, PAD, 236, INNER, 16);
-        Line("Card rời", _ptrFontText, MUTED, PAD, 300, INNER, 16);
-        Line("Giới hạn sạc", _ptrFontText, MUTED, PAD, 364, INNER, 16);
+        foreach ((string strLabel, int y) in _lstGroup) Line(strLabel, _ptrFontText, MUTED, PAD, y - 20, INNER, 16);
         foreach (Btn b in _lstBtn)
-            Text(ptrDc, b.Label, _ptrFontBtn, b.Id == ID_OPEN ? CARD : IsSelected(b) ? TEXT : IsEnabled(b) ? MUTED : DISABLED, Box(b.X, b.Y, b.W, b.H), CENTER);
+            Text(ptrDc, b.Label, _ptrFontBtn, b.Id == ID_OPEN ? CARD : IsSelected(b) ? TEXT : IsEnabled(b) ? MUTED : DISABLED, Box(b.X, b.Y, b.W, b.H), CENTER | DOTS);
     }
 
     // Ngưỡng lúc chơi game trong PLAN.md: dưới mức này để màu thường, khỏi báo động nhầm

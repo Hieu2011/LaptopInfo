@@ -9,6 +9,11 @@ internal sealed class MachineControl(AsusAcpi objAcpi)
     public const int MIN_WATT = 35, MAX_WATT = 100;
     public static readonly int[] ARR_CHARGE = [60, 80, 100];             // firmware TUF chỉ nhận 3 mức này
     public static readonly string[] ARR_MODE = ["Balanced", "Turbo", "Silent"]; // đúng mã ASUS 0/1/2
+    public static readonly int[] ARR_EFFECT = [0, 1, 2, 10];             // một màu, thở, đổi màu dần, nháy
+    // Giới hạn card rời: chỉ hạ so với mức hãng (FX608JMI Balanced: 45 + 25 + 15 = 85 W, 87°C)
+    public const int MIN_GPU_WATT = 50, MAX_GPU_WATT = 75, COOL_GPU_WATT = 70, MIN_GPU_TEMP = 75, MAX_GPU_TEMP = 87, COOL_GPU_TEMP = 80;
+    private const int MIN_GPU_BOOST = 5;
+    private const uint GPU_BASE = 0x00120099, GPU_EXTRA = 0x00120098, GPU_BOOST = 0x001200C0, GPU_TARGET = 0x001200C2, KBD_STATE = 0x00100057;
     private static readonly int[] ARR_DEFAULT_OVERLAY = [1, 2, 0];       // power mode Windows đi kèm từng chế độ
 
     private const uint MODE = 0x00120075, CHARGE = 0x00120057, GPU_ECO = 0x00090020, GPU_MUX = 0x00090016;
@@ -45,8 +50,18 @@ internal sealed class MachineControl(AsusAcpi objAcpi)
         ApplyMode(objCfg.Mode(boolAc), objCfg);
         ApplyKeyboard(objCfg.Keyboard(boolAc));
         ApplyEffect(objCfg);
+        ApplyKeyboardPower(objCfg);
         if (IsFnLockOk(objCfg)) SetFnLock(objCfg.Get("fn_lock", 0) == 1);
-        if (LaptopScreen.Find() != null) ApplyOverdrive(objCfg.Get("overdrive", 1) == 1);
+        ApplyScreen(objCfg);
+    }
+
+    /// <summary>Màn laptop: overdrive, Hz, màu. Gọi lại khi mở nắp vì lúc màn tắt không áp được.</summary>
+    public void ApplyScreen(ControlConfig objCfg)
+    {
+        if (LaptopScreen.Find() == null) return;
+        ApplyOverdrive(objCfg.Get("overdrive", 1) == 1);
+        LaptopScreen.ApplyAuto(objCfg);
+        if (ScreenColor.Get(objCfg) is int intColor && intColor != ScreenColor.DEFAULT) ScreenColor.Apply(intColor);
     }
 
     public bool ApplyCharge(ControlConfig objCfg)
@@ -62,7 +77,14 @@ internal sealed class MachineControl(AsusAcpi objAcpi)
         int intOverlay = objCfg.Get($"winpower_{intMode}", -1);
         PowerPlan.SetOverlay(intOverlay < 0 ? ARR_DEFAULT_OVERLAY[intMode] : intOverlay);
         PowerPlan.SetBoost(objCfg.Get($"boost_{intMode}", -1));
-        if (!boolOk || !UsesFanCurve(intMode, objCfg)) return boolOk;
+        if (boolOk && UsesFanCurve(intMode, objCfg)) boolOk = ApplyFan(intMode, objCfg);
+        IsGpuLimitOk = ApplyGpuLimit(objCfg);
+        return boolOk;
+    }
+
+    private bool ApplyFan(int intMode, ControlConfig objCfg)
+    {
+        bool boolOk = true;
         Thread.Sleep(100);
         if (!SendFan(intMode, objCfg))
         {
@@ -77,6 +99,55 @@ internal sealed class MachineControl(AsusAcpi objAcpi)
             boolOk = objAcpi.DeviceSet(PL1, intWatt) & objAcpi.DeviceSet(PL2, intWatt);
         }
         return boolOk;
+    }
+
+    // ---- Giới hạn card rời: 0 theo hãng, 1 mát hơn, 2 tự chỉnh ----
+
+    /// <summary>Lần gửi gần nhất firmware có nhận không.</summary>
+    public bool IsGpuLimitOk { get; private set; } = true;
+    public bool HasGpuLimit() => new[] { GPU_BASE, GPU_EXTRA, GPU_BOOST, GPU_TARGET }.All(i => objAcpi.DeviceGet(i) >= 0);
+
+    // Đặt lại chế độ là firmware về mức hãng → gọi sau ApplyMode, chỉ gửi khi cần hạ
+    private bool ApplyGpuLimit(ControlConfig objCfg)
+    {
+        int intKind = objCfg.Get("gpulim", 0);
+        if (intKind == 0 || GetEco() != false) return true; // Eco: card tắt, lúc bật lại sẽ áp
+        Thread.Sleep(500);
+        if (!HasGpuLimit() || objAcpi.DeviceGet(GPU_BASE) is not (>= 20 and <= 100 and var intBase) || objAcpi.DeviceGet(GPU_EXTRA) is not (<= 75 and var intExtra)) return false;
+        int intWatt = intKind == 1 ? COOL_GPU_WATT : Math.Clamp(objCfg.Get("gpulim_w", COOL_GPU_WATT), MIN_GPU_WATT, MAX_GPU_WATT);
+        int intTemp = intKind == 1 ? COOL_GPU_TEMP : Math.Clamp(objCfg.Get("gpulim_c", COOL_GPU_TEMP), MIN_GPU_TEMP, MAX_GPU_TEMP);
+        int intNew = Math.Clamp(intWatt - intBase - MIN_GPU_BOOST, 0, intExtra); // không bao giờ cao hơn mức hãng của chế độ này
+        return (intNew == intExtra || objAcpi.DeviceSet(GPU_EXTRA, intNew)) & objAcpi.DeviceSet(GPU_BOOST, MIN_GPU_BOOST) & objAcpi.DeviceSet(GPU_TARGET, intTemp);
+    }
+
+    // ---- Chế độ nhanh ----
+
+    /// <summary>Đổi cả bộ. Phần nào chưa đổi được (đang mở game, màn tắt…) thì vẫn làm phần còn lại và báo rõ.</summary>
+    public string ApplyPreset(Preset obj)
+    {
+        bool boolAc = PowerPlan.IsAc();
+        ControlConfig objCfg = ControlConfig.Update(c =>
+        {
+            if (boolAc || obj.Mode == 2) c.Set("mode_ac", obj.Mode); // Silent thì giữ cả khi cắm / rút sạc
+            if (!boolAc || obj.Mode == 2) c.Set("mode_dc", obj.Mode);
+            if (obj.GpuLimit >= 0) c.Set("gpulim", obj.GpuLimit);
+        });
+        var lstMiss = new List<string>();
+        if (obj.Hz > 0)
+            try { LaptopScreen.SetHz(obj.Hz); }
+            catch (InvalidOperationException ex) { lstMiss.Add(ex.Message); }
+
+        bool boolModeSent = false;
+        if (obj.Eco >= 0 && GetEco() != (obj.Eco == 1))
+            try { SetGpu(obj.Eco == 1, objCfg); boolModeSent = true; } // đổi card xong tự áp chế độ
+            catch (Exception ex) when (ex is InvalidOperationException or TimeoutException) { lstMiss.Add(ex.Message); }
+        if (!boolModeSent && !ApplyMode(obj.Mode, objCfg)) lstMiss.Add("Máy không nhận chế độ mới");
+        if (!IsGpuLimitOk)
+        {
+            ApplyMode(obj.Mode, ControlConfig.Update(c => c.Set("gpulim", 0)));
+            lstMiss.Add("Máy không nhận giới hạn card, đã về mức của hãng");
+        }
+        return lstMiss.Count == 0 ? $"Đã chuyển sang {obj.Name}." : $"Đã chuyển sang {obj.Name}, trừ phần này: {string.Join(". ", lstMiss)}.";
     }
 
     // ---- Quạt ----
@@ -114,11 +185,23 @@ internal sealed class MachineControl(AsusAcpi objAcpi)
 
     public bool ApplyKeyboard(int intLevel) => objAcpi.DeviceSet(KBD_LIGHT, 0x80 | Math.Clamp(intLevel, 0, 3));
 
-    /// <summary>0 = một màu, 1 = thở, 2 = đổi màu dần.</summary>
+    /// <summary>Đèn lúc khởi động / ngủ / tắt máy. Chưa chọn gì thì không gửi, giữ như máy đang để.</summary>
+    public bool ApplyKeyboardPower(ControlConfig objCfg)
+    {
+        if (!HasKeyboardPower(objCfg)) return true;
+        int intState = 0xBD | 0x01 << 8 | 0x0C << 16; // đang dùng máy: luôn cho sáng
+        if (objCfg.Get("kbd_boot", 1) == 1) intState |= 0x03 << 16;
+        if (objCfg.Get("kbd_sleep", 0) == 1) intState |= 0x30 << 16;
+        if (objCfg.Get("kbd_shutdown", 1) == 1) intState |= 0xC0 << 16;
+        return objAcpi.DeviceSet(KBD_STATE, intState);
+    }
+    private static bool HasKeyboardPower(ControlConfig objCfg) => new[] { "kbd_boot", "kbd_sleep", "kbd_shutdown" }.Any(k => objCfg.Get(k, -1) >= 0);
+
+    /// <summary>Kiểu trong ARR_EFFECT; kiểu lạ → một màu.</summary>
     public bool ApplyEffect(ControlConfig objCfg)
     {
-        int intRgb = objCfg.Get("kbd_color", 0xFFFFFF);
-        return objAcpi.DeviceSet(KBD_RGB, [0xB4, (byte)Math.Clamp(objCfg.Get("kbd_effect", 0), 0, 2), (byte)(intRgb >> 16), (byte)(intRgb >> 8), (byte)intRgb, 0xEB]);
+        int intRgb = objCfg.Get("kbd_color", 0xFFFFFF), intEffect = objCfg.Get("kbd_effect", 0);
+        return objAcpi.DeviceSet(KBD_RGB, [0xB4, (byte)(ARR_EFFECT.Contains(intEffect) ? intEffect : 0), (byte)(intRgb >> 16), (byte)(intRgb >> 8), (byte)intRgb, 0xEB]);
     }
 
     /// <summary>false khi firmware đã từ chối lệnh Fn Lock → không gửi lại mỗi lần mở máy / thức dậy.</summary>
@@ -153,6 +236,7 @@ internal sealed class MachineControl(AsusAcpi objAcpi)
         List<string> lstGames = DgpuInfo.GetGames();
         if (lstGames.Count > 0) return $"Đang mở game: {string.Join(", ", lstGames)}. Thoát hẳn game và Riot Client rồi đổi";
         if (!boolEco) return null;
+        if (LaptopScreen.HasNvidiaScreen()) return "Có màn hình đang chạy qua card rời, ngắt card là đen màn đó. Rút dây màn rồi đổi";
         if (DgpuInfo.GetState().Power != "on") return null; // card đang ngủ = không app nào dùng
         List<string>? lstApps = DgpuInfo.GetApps();
         if (lstApps == null) return "Chưa hỏi được driver NVIDIA xem app nào đang dùng card, thử lại sau vài giây";

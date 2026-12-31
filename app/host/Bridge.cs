@@ -85,6 +85,12 @@ public sealed class Bridge : IDisposable
                 return _objControl.Set(Str(objArgs, "key"), Int(objArgs, "value"), Int(objArgs, "mode"));
             case "control.gpu":
                 return _objControl.SetGpu(Bool(objArgs, "eco"));
+            case "control.preset":
+                return _objControl.ApplyPreset(Int(objArgs, "slot", -1));
+            case "control.presetSave":
+                return _objControl.SavePreset(Int(objArgs, "slot", -1), Str(objArgs, "name"), Int(objArgs, "mode", -1), Int(objArgs, "eco", -1), Int(objArgs, "hz"), Int(objArgs, "gpuLimit", -1));
+            case "control.presetDelete":
+                return _objControl.DeletePreset(Int(objArgs, "slot", -1));
             case "control.takeover":
                 return _objControl.Takeover(Bool(objArgs, "on"));
             case "fan.get":

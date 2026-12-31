@@ -7,10 +7,12 @@ using LaptopCare.Core;
 namespace LaptopCare.Services;
 
 public sealed record ModeSetting(int Mode, string Name, int Boost, int WinPower, int Watt);
-public sealed record ControlInfo(
+internal sealed record ControlInfo(
     bool Supported, bool Enabled, bool GHelperRunning, bool GHelperFound, bool AgentRunning, bool CanControl, bool Ac,
     int Mode, int ChargeLimit, bool ChargeFull, int Keyboard, int KeyboardTimeout, int KeyboardEffect, string KeyboardColor, bool FnLock, bool FnLockOk,
-    bool? Overdrive, int? ScreenHz, List<int> ScreenHzList, bool? Eco, string GpuPower, int GpuProblem, string? GpuBlock,
+    bool? Overdrive, int? ScreenHz, List<int> ScreenHzList, bool? Eco, string GpuPower, int GpuProblem, string? GpuBlock, int AutoEco,
+    bool GpuLimitOk, int GpuLimit, int GpuLimitW, int GpuLimitC, int? GpuNowW, int? GpuNowC, bool KbdBoot, bool KbdSleep, bool KbdShutdown,
+    bool HzAuto, int HzAc, int HzDc, bool ColorOk, int Color, List<Preset> Presets, int PresetNow,
     List<ModeSetting> Modes, int CurrentBoost, int CurrentWinPower, int MinWatt, int MaxWatt);
 
 public sealed record FanLine(int[] Factory, int[] Cooler, int[] Custom, int[] Min);
@@ -23,7 +25,7 @@ internal sealed class ControlService(AsusAcpi objAcpi)
     private readonly MachineControl _objControl = new(objAcpi) { HasFanGuard = () => AgentLink.IsRunning };
     private Dictionary<int, (FanFactory Cpu, FanFactory Gpu)>? _dicFan;
     private long _intGpuAt = -60_000;
-    private int? _intGpuC;
+    private DgpuReading? _objGpuNow;
     private readonly object _objLock = new();
 
     /// <summary>Cấu hình đang có hiệu lực: của LaptopCare, hoặc đọc từ G-Helper khi G-Helper còn điều khiển.</summary>
@@ -41,11 +43,17 @@ internal sealed class ControlService(AsusAcpi objAcpi)
         string? strScreen = LaptopScreen.Find();
         DgpuState objGpu = DgpuInfo.GetState();
         bool? boolEco = _objControl.GetEco();
+        int? intHz = strScreen == null ? null : LaptopScreen.GetHz(strScreen);
+        List<Preset> lstPreset = Preset.Load(objCfg);
         return new ControlInfo(objAcpi.IsOpen, objCfg.Enabled, boolGh, File.Exists(GHelperFile), AgentLink.IsRunning, objCfg.Enabled && !boolGh, boolAc,
             objCfg.Mode(boolAc), objCfg.ChargeLimit, objCfg.ChargeFull, objCfg.Keyboard(boolAc), objCfg.Get("kbd_timeout", 15), objCfg.Get("kbd_effect", 0),
             $"#{objCfg.Get("kbd_color", 0xFFFFFF) & 0xFFFFFF:x6}", objCfg.Get("fn_lock", 0) == 1, MachineControl.IsFnLockOk(objCfg),
-            _objControl.GetOverdrive(), strScreen == null ? null : LaptopScreen.GetHz(strScreen), strScreen == null ? [] : LaptopScreen.GetSupported(strScreen),
-            boolEco, objGpu.Power, objGpu.Problem, boolEco is bool b ? _objControl.GetGpuBlock(!b) : null,
+            _objControl.GetOverdrive(), intHz, strScreen == null ? [] : LaptopScreen.GetSupported(strScreen),
+            boolEco, objGpu.Power, objGpu.Problem, boolEco is bool b ? _objControl.GetGpuBlock(!b) : null, objCfg.Get("auto_eco", 0),
+            boolEco == true || _objControl.HasGpuLimit(), objCfg.Get("gpulim", 0), objCfg.Get("gpulim_w", MachineControl.COOL_GPU_WATT), objCfg.Get("gpulim_c", MachineControl.COOL_GPU_TEMP),
+            GpuNow()?.LimitW, GpuNow()?.TargetC, objCfg.Get("kbd_boot", 1) == 1, objCfg.Get("kbd_sleep", 0) == 1, objCfg.Get("kbd_shutdown", 1) == 1,
+            objCfg.Get("hz_auto", 0) == 1, LaptopScreen.AutoHz(objCfg, true), LaptopScreen.AutoHz(objCfg, false), ScreenColor.IsSupported, ScreenColor.Get(objCfg),
+            lstPreset, lstPreset.Find(p => p.IsActive(objCfg, boolEco, intHz))?.Slot ?? -1,
             new[] { 2, 0, 1 }.Select(i => new ModeSetting(i, MachineControl.ARR_MODE[i], objCfg.Get($"boost_{i}", -1), objCfg.Get($"winpower_{i}", -1), objCfg.Get($"watt_{i}", 0))).ToList(),
             PowerPlan.GetBoost(), PowerPlan.GetOverlay(), MachineControl.MIN_WATT, MachineControl.MAX_WATT);
     }
@@ -77,16 +85,34 @@ internal sealed class ControlService(AsusAcpi objAcpi)
                     ControlConfig.Update(c => c.Set("kbd_timeout", Math.Clamp(intValue, 0, 3600)));
                     break;
                 case "keyboardEffect":
-                    boolOk = _objControl.ApplyEffect(ControlConfig.Update(c => c.Set("kbd_effect", Math.Clamp(intValue, 0, 2))));
+                    boolOk = _objControl.ApplyEffect(ControlConfig.Update(c => c.Set("kbd_effect", MachineControl.ARR_EFFECT.Contains(intValue) ? intValue : 0)));
                     break;
                 case "keyboardColor":
                     boolOk = _objControl.ApplyEffect(ControlConfig.Update(c => c.Set("kbd_color", intValue & 0xFFFFFF)));
+                    break;
+                case "kbdBoot" or "kbdSleep" or "kbdShutdown":
+                    boolOk = _objControl.ApplyKeyboardPower(ControlConfig.Update(c => c.Set(strKey switch { "kbdBoot" => "kbd_boot", "kbdSleep" => "kbd_sleep", _ => "kbd_shutdown" }, intValue == 1 ? 1 : 0)));
+                    break;
+                case "gpuLimit" or "gpuLimitW" or "gpuLimitC":
+                    boolOk = SetGpuLimit(strKey, intValue);
+                    break;
+                case "hzAuto" or "hzAc" or "hzDc":
+                    if (strKey != "hzAuto" && intValue is < 30 or > 500) throw new ArgumentException("Tần số quét không hợp lệ");
+                    LaptopScreen.ApplyAuto(ControlConfig.Update(c => c.Set(strKey switch { "hzAuto" => "hz_auto", "hzAc" => "hz_ac", _ => "hz_dc" }, strKey == "hzAuto" ? intValue == 1 ? 1 : 0 : intValue)));
+                    break;
+                case "color":
+                    if (!ScreenColor.ARR_COLOR.Contains(intValue)) throw new ArgumentException("Kiểu màu không hợp lệ");
+                    if (LaptopScreen.Find() != null && !ScreenColor.Apply(intValue)) throw new InvalidOperationException("Công cụ màu của ASUS không nhận kiểu này");
+                    ControlConfig.Update(c => c.Set("color_mode", intValue)); // màn đang tắt → phần chạy nền áp lúc mở nắp
                     break;
                 case "fnLock":
                     boolOk = _objControl.SetFnLock(intValue == 1);
                     break;
                 case "overdrive":
                     boolOk = _objControl.ApplyOverdrive(ControlConfig.Update(c => c.Set("overdrive", intValue == 1 ? 1 : 0)).Get("overdrive", 1) == 1);
+                    break;
+                case "autoEco": // 0 tắt, 1 rút sạc về Eco, 2 Optimized; phần chạy nền tự đọc lúc cắm / rút sạc
+                    ControlConfig.Update(c => c.Set("auto_eco", Math.Clamp(intValue, 0, 2)));
                     break;
                 case "screenHz":
                     LaptopScreen.SetHz(intValue);
@@ -110,6 +136,82 @@ internal sealed class ControlService(AsusAcpi objAcpi)
         }
     }
 
+    // ---- Chế độ nhanh ----
+
+    public string ApplyPreset(int intSlot)
+    {
+        lock (_objLock)
+        {
+            EnsureControl();
+            Preset obj = Preset.Load(ControlConfig.Load()).Find(p => p.Slot == intSlot) ?? throw new ArgumentException("Không còn chế độ này");
+            if (obj.Eco >= 0) AgentLink.Reload(true); // anh đã tự chọn card → bỏ lượt tự đổi đang chờ
+            string strResult = _objControl.ApplyPreset(obj);
+            _intGpuAt = -60_000;
+            AgentLink.Reload();
+            return strResult;
+        }
+    }
+
+    /// <summary>intSlot &lt; 0 = thêm mới vào chỗ trống.</summary>
+    public ControlInfo SavePreset(int intSlot, string strName, int intMode, int intEco, int intHz, int intGpuLimit)
+    {
+        lock (_objLock)
+        {
+            EnsureControl();
+            CheckMode(intMode);
+            strName = string.Join(' ', strName.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)); // bỏ xuống dòng, khoảng trắng thừa
+            if (strName.Length is 0 or > Preset.MAX_NAME) throw new ArgumentException($"Tên chế độ từ 1 tới {Preset.MAX_NAME} ký tự");
+            if (intEco is < -1 or > 1 || intGpuLimit is < -1 or > 2 || intHz != 0 && intHz is < 30 or > 500) throw new ArgumentException("Cài đặt chế độ không hợp lệ");
+            ControlConfig.Update(c =>
+            {
+                List<Preset> lst = Preset.Load(c);
+                if (intSlot < 0) intSlot = Enumerable.Range(0, Preset.MAX).FirstOrDefault(i => lst.All(p => p.Slot != i), -1);
+                else if (lst.All(p => p.Slot != intSlot)) throw new ArgumentException("Không còn chế độ này");
+                if (intSlot < 0) throw new InvalidOperationException($"Tối đa {Preset.MAX} chế độ");
+                new Preset(intSlot, strName, intMode, intEco, intHz, intGpuLimit).Save(c);
+            });
+            return Get();
+        }
+    }
+
+    public ControlInfo DeletePreset(int intSlot)
+    {
+        lock (_objLock)
+        {
+            EnsureControl();
+            if (intSlot is < 0 or >= Preset.MAX) throw new ArgumentException("Không còn chế độ này");
+            ControlConfig.Update(c => Preset.Delete(c, intSlot));
+            return Get();
+        }
+    }
+
+    // ---- Giới hạn card rời ----
+
+    private bool SetGpuLimit(string strKey, int intValue)
+    {
+        ControlConfig objCfg = ControlConfig.Update(c =>
+        {
+            if (strKey == "gpuLimit") c.Set("gpulim", Math.Clamp(intValue, 0, 2));
+            else if (strKey == "gpuLimitW") c.Set("gpulim_w", Math.Clamp(intValue, MachineControl.MIN_GPU_WATT, MachineControl.MAX_GPU_WATT));
+            else c.Set("gpulim_c", Math.Clamp(intValue, MachineControl.MIN_GPU_TEMP, MachineControl.MAX_GPU_TEMP));
+        });
+        int intMode = objCfg.Mode(PowerPlan.IsAc());
+        bool boolOk = _objControl.ApplyMode(intMode, objCfg);
+        _intGpuAt = -60_000; // đọc lại mức thật của card
+        if (_objControl.IsGpuLimitOk) return boolOk;
+        _objControl.ApplyMode(intMode, ControlConfig.Update(c => c.Set("gpulim", 0)));
+        AgentLink.Reload();
+        throw new InvalidOperationException("Máy không nhận giới hạn card, đã về mức của hãng");
+    }
+
+    // Hỏi thưa cho card còn ngủ được
+    private DgpuReading? GpuNow()
+    {
+        if (Environment.TickCount64 - _intGpuAt <= 30_000) return _objGpuNow;
+        _intGpuAt = Environment.TickCount64;
+        return _objGpuNow = DgpuInfo.GetState() is { Power: "on", Problem: 0 } ? DgpuInfo.Read() : null;
+    }
+
     // ---- Quạt ----
 
     public FanInfo GetFan()
@@ -118,14 +220,9 @@ internal sealed class ControlService(AsusAcpi objAcpi)
         Dictionary<int, (FanFactory Cpu, FanFactory Gpu)>? dic = Factory();
         FanLine Line(int intMode, bool boolGpu, FanFactory obj) => new(obj.Duty, FanCurve.Cooler(obj), FanCurve.Saved(objCfg, intMode, boolGpu, obj) ?? obj.Duty, obj.Min);
         List<FanMode> lst = dic == null ? [] : new[] { 2, 0, 1 }.Select(i => new FanMode(i, MachineControl.ARR_MODE[i], FanCurve.Kind(objCfg, i), Line(i, false, dic[i].Cpu), Line(i, true, dic[i].Gpu))).ToList();
-        if (Environment.TickCount64 - _intGpuAt > 30_000) // hỏi thưa cho card còn ngủ được
-        {
-            _intGpuAt = Environment.TickCount64;
-            _intGpuC = DgpuInfo.GetState() is { Power: "on", Problem: 0 } ? DgpuInfo.Read().TempC : null;
-        }
         int? intCpu = objAcpi.DeviceGet(AsusAcpi.TEMP_CPU);
         return new FanInfo(dic != null, MachineControl.CanControl(objCfg), AgentLink.IsRunning, FanCurve.IsLocked(objCfg), objCfg.Mode(PowerPlan.IsAc()), FanCurve.TEMPS, lst,
-            intCpu is > 0 and < 120 ? intCpu : null, _intGpuC, SystemService.FanRpm(objAcpi.DeviceGet(AsusAcpi.FAN_CPU)), SystemService.FanRpm(objAcpi.DeviceGet(AsusAcpi.FAN_GPU)));
+            intCpu is > 0 and < 120 ? intCpu : null, GpuNow()?.TempC, SystemService.FanRpm(objAcpi.DeviceGet(AsusAcpi.FAN_CPU)), SystemService.FanRpm(objAcpi.DeviceGet(AsusAcpi.FAN_GPU)));
     }
 
     public FanInfo SetFanKind(int intMode, int intKind)
@@ -202,6 +299,7 @@ internal sealed class ControlService(AsusAcpi objAcpi)
         lock (_objLock)
         {
             EnsureControl();
+            AgentLink.Reload(true);
             string strResult = _objControl.SetGpu(boolEco, ControlConfig.Load());
             AgentLink.Reload();
             return strResult;
@@ -227,7 +325,7 @@ internal sealed class ControlService(AsusAcpi objAcpi)
             {
                 ControlConfig objOld = ControlConfig.Load();
                 int intMode = objOld.Mode(PowerPlan.IsAc());
-                if (MachineControl.CanControl(objOld) && _objControl.UsesFanCurve(intMode, objOld)) _objControl.ReleaseFan(intMode);
+                if (MachineControl.CanControl(objOld) && (_objControl.UsesFanCurve(intMode, objOld) || objOld.Get("gpulim", 0) != 0)) _objControl.ReleaseFan(intMode);
                 ControlConfig.Update(c => c.Set("enabled", 0));
                 SetGHelperTask(true, true);
             }
@@ -273,6 +371,11 @@ internal sealed class ControlService(AsusAcpi objAcpi)
             Copy("aura_mode", "kbd_effect");
             Copy("fn_lock", "fn_lock");
             Copy("overdrive", "overdrive");
+            Copy("keyboard_boot", "kbd_boot");
+            Copy("keyboard_sleep", "kbd_sleep");
+            Copy("keyboard_shutdown", "kbd_shutdown");
+            Copy("visual", "color_mode");
+            if (Num("gpu_auto") == 1) objCfg.Set("auto_eco", 2); // Optimized
             if (Num("aura_color") is int intColor) objCfg.Set("kbd_color", intColor & 0xFFFFFF);
             for (int i = 0; i < 3; i++)
             {
@@ -326,7 +429,8 @@ internal static class AgentLink
         try { Process.Start(new ProcessStartInfo(strExe) { UseShellExecute = true, WorkingDirectory = AppContext.BaseDirectory })?.Dispose(); }
         catch (System.ComponentModel.Win32Exception) { } // không bật được → trang Điều khiển máy có báo
     }
-    public static void Reload() => PostMessageW(FindWindowW(CLASS_NAME, null), 0x8002, 0, 0);
+    /// <param name="boolGpuChosen">Anh vừa tự chọn card → phần chạy nền thôi tự đổi lượt này.</param>
+    public static void Reload(bool boolGpuChosen = false) => PostMessageW(FindWindowW(CLASS_NAME, null), 0x8002, boolGpuChosen ? 1 : 0, 0);
     /// <summary>Ghi nốt số liệu đang giữ trong RAM ra file trước khi đọc báo cáo.</summary>
     public static void Flush()
     {
