@@ -189,19 +189,17 @@ internal sealed class ControlService(AsusAcpi objAcpi)
 
     private bool SetGpuLimit(string strKey, int intValue)
     {
-        ControlConfig objCfg = ControlConfig.Update(c =>
-        {
-            if (strKey == "gpuLimit") c.Set("gpulim", Math.Clamp(intValue, 0, 2));
-            else if (strKey == "gpuLimitW") c.Set("gpulim_w", Math.Clamp(intValue, MachineControl.MIN_GPU_WATT, MachineControl.MAX_GPU_WATT));
-            else c.Set("gpulim_c", Math.Clamp(intValue, MachineControl.MIN_GPU_TEMP, MachineControl.MAX_GPU_TEMP));
-        });
-        int intMode = objCfg.Mode(PowerPlan.IsAc());
-        bool boolOk = _objControl.ApplyMode(intMode, objCfg);
         _intGpuAt = -60_000; // đọc lại mức thật của card
-        if (_objControl.IsGpuLimitOk) return boolOk;
-        _objControl.ApplyMode(intMode, ControlConfig.Update(c => c.Set("gpulim", 0)));
-        AgentLink.Reload();
-        throw new InvalidOperationException("Máy không nhận giới hạn card, đã về mức của hãng");
+        try
+        {
+            return _objControl.ChangeGpuLimit(c =>
+            {
+                if (strKey == "gpuLimit") c.Set("gpulim", Math.Clamp(intValue, 0, 2));
+                else if (strKey == "gpuLimitW") c.Set("gpulim_w", Math.Clamp(intValue, MachineControl.MIN_GPU_WATT, MachineControl.MAX_GPU_WATT));
+                else c.Set("gpulim_c", Math.Clamp(intValue, MachineControl.MIN_GPU_TEMP, MachineControl.MAX_GPU_TEMP));
+            });
+        }
+        catch (InvalidOperationException) { AgentLink.Reload(); throw; }
     }
 
     // Hỏi thưa cho card còn ngủ được
@@ -263,20 +261,8 @@ internal sealed class ControlService(AsusAcpi objAcpi)
         lock (_objLock)
         {
             EnsureControl();
-            if (intKind != FanCurve.FACTORY)
-            {
-                if (Factory() == null) throw new InvalidOperationException("BIOS không hỗ trợ chỉnh quạt");
-                if (FanCurve.IsLocked(ControlConfig.Load())) throw new InvalidOperationException("Phần chỉnh quạt đang khoá vì lần trước quạt đứng lúc máy nóng");
-                if (!AgentLink.IsRunning) throw new InvalidOperationException("Phần chạy nền chưa bật nên không có gì canh quạt, chưa chỉnh được");
-            }
-            ControlConfig objCfg = ControlConfig.Update(fnChange);
-            if (objCfg.Mode(PowerPlan.IsAc()) == intMode && !_objControl.ApplyMode(intMode, objCfg))
-            {
-                ControlConfig.Update(c => c.Set($"fan_{intMode}", FanCurve.FACTORY));
-                AgentLink.Reload();
-                throw new InvalidOperationException("BIOS không nhận đường quạt này, đã về quạt của hãng");
-            }
-            AgentLink.Reload();
+            try { _objControl.ChangeFan(intMode, intKind, fnChange); }
+            finally { AgentLink.Reload(); }
             return GetFan();
         }
     }

@@ -9,18 +9,22 @@ namespace LaptopCare.Agent;
 
 /// <param name="Mode">0/1/2 như MachineControl.ARR_MODE, -1 = không rõ</param>
 /// <param name="Preset">Chế độ nhanh đang khớp, -1 = không có</param>
-internal sealed record PanelState(bool Active, string Note, int Mode, int Charge, bool ChargeFull, int Preset);
+/// <param name="Hz">null = màn laptop đang tắt</param>
+/// <param name="Fan">Kiểu quạt của chế độ đang dùng, như FanCurve.Kind; -1 = không rõ</param>
+/// <param name="Cool">Giới hạn card: 0 theo hãng, 1 mát hơn, 2 tự chỉnh, -1 = không rõ</param>
+internal sealed record PanelState(bool Active, string Note, int Mode, int Charge, bool ChargeFull, int Preset, int? Hz, int Light, int Fan, bool FanLocked, int Cool);
 
 internal sealed class QuickPanel
 {
     // Lệnh dùng chung với menu chuột phải
-    internal const int ID_OPEN = 1, ID_EXIT = 2, ID_FULL = 3, ID_ECO = 4, ID_STANDARD = 5, ID_APPS = 6, ID_MODE = 10, ID_PRESET = 20, ID_CHARGE = 100;
+    internal const int ID_OPEN = 1, ID_EXIT = 2, ID_FULL = 3, ID_ECO = 4, ID_STANDARD = 5, ID_APPS = 6, ID_MODE = 10, ID_PRESET = 20, ID_FAN = 30, ID_COOL = 40, ID_LIGHT = 50, ID_CHARGE = 100, ID_HZ = 1000;
 
     private const uint BG = 0xFF111111, GROUP = 0xFF1F1F1F, SELECTED = 0xFF404040, HOVER = 0xFF2E2E2E, DISABLED = 0xFF8A8A8A, WARNING = 0xFFFBBF24;
-    private const int WIDTH = 360, ROW = 64, PAD = 16, INNER = WIDTH - PAD * 2, REFRESH_MS = 2000, WM_SNAP = 0x8001;
+    private const int WIDTH = 360, ROW = 60, PAD = 16, INNER = WIDTH - PAD * 2, HALF = 160, REFRESH_MS = 2000, WM_SNAP = 0x8001;
     private const string CLASS = "LaptopCare.Panel";
 
     private sealed record Snap(LogRow Row, int? CpuFan, int? GpuFan, bool? Eco, double RamPct, double RamUsed, double RamTotal);
+    private sealed record Group(Func<string> Label, int X, int Y, int W);
     private sealed record Btn(int Id, string Label, int X, int Y, int W, int H);
 
     private static readonly WndProc FN_PROC = SafeMessage;
@@ -34,7 +38,8 @@ internal sealed class QuickPanel
     private readonly Action<Exception> _fnError;
     private readonly LogRow? _objLast;
     private readonly List<Btn> _lstBtn = [];
-    private readonly List<(string Label, int Y)> _lstGroup = [];
+    private readonly List<Group> _lstGroup = [];
+    private static readonly List<int> _lstHz = []; // hỏi 1 lần, màn gắn liền không đổi
     private readonly object _objLock = new();
     private readonly int _intDpi;
     private readonly IntPtr _ptrFontTitle, _ptrFontBig, _ptrFontMid, _ptrFontText, _ptrFontBtn;
@@ -58,6 +63,14 @@ internal sealed class QuickPanel
 
     public static void Close() => _objOpen?.Destroy();
 
+    /// <summary>Lệnh chạy xong → vẽ lại đúng trạng thái mới.</summary>
+    public static void Sync()
+    {
+        if (_objOpen is not { _boolClosed: false } obj) return;
+        obj._objState = obj._fnState();
+        InvalidateRect(obj._ptrHwnd, IntPtr.Zero, false);
+    }
+
     private QuickPanel(AsusAcpi objAcpi, LogRow? objLast, Func<PanelState> fnState, Action<int> fnCommand, Action<Exception> fnError)
     {
         (_objAcpi, _objLast, _fnState, _fnCommand, _fnError) = (objAcpi, objLast, fnState, fnCommand, fnError);
@@ -71,21 +84,44 @@ internal sealed class QuickPanel
         _ptrFontBtn = Font(13, 600, "Segoe UI Variable Text");
 
         List<Preset> lstPreset = Preset.Load(ControlConfig.Load());
-        if (lstPreset.Count > 0) AddGroup("Chế độ nhanh", [.. lstPreset.Select(p => (ID_PRESET + p.Slot, p.Name))]);
-        AddGroup("Chế độ máy", (ID_MODE + 2, MachineControl.ARR_MODE[2]), (ID_MODE, MachineControl.ARR_MODE[0]), (ID_MODE + 1, MachineControl.ARR_MODE[1]));
-        AddGroup("Card rời", (ID_ECO, "Eco (tắt)"), (ID_STANDARD, "Standard (bật)"));
-        AddGroup("Giới hạn sạc", [.. MachineControl.ARR_CHARGE.Select(i => (ID_CHARGE + i, $"{i}%")), (ID_FULL, "Đầy 1 lần")]);
-        int y = 238 + _lstGroup.Count * ROW;
+        int y = 256;
+        if (lstPreset.Count > 0) AddRow("Chế độ nhanh", [.. lstPreset.Select(p => (ID_PRESET + p.Slot, p.Name))]);
+        AddRow("Chế độ máy", (ID_MODE + 2, MachineControl.ARR_MODE[2]), (ID_MODE, MachineControl.ARR_MODE[0]), (ID_MODE + 1, MachineControl.ARR_MODE[1]));
+        AddGroup(() => "Card rời", PAD, y, HALF, (ID_ECO, "Eco"), (ID_STANDARD, "Standard"));
+        AddGroup(() => _objState.Hz == null ? "Màn laptop: đang tắt" : "Màn laptop", PAD + 168, y, HALF, [.. HzList().Select(i => (ID_HZ + i, $"{i} Hz"))]);
+        y += ROW;
+        AddGroup(FanLabel, PAD, y, HALF, (ID_FAN, "Theo hãng"), (ID_FAN + 1, "Mát hơn"));
+        AddGroup(() => _objState.Cool == 2 ? "Giới hạn card: tự chỉnh" : "Giới hạn card rời", PAD + 168, y, HALF, (ID_COOL, "Theo hãng"), (ID_COOL + 1, "Mát hơn"));
+        y += ROW;
+        AddRow("Đèn phím", (ID_LIGHT, "Tắt"), (ID_LIGHT + 1, "Thấp"), (ID_LIGHT + 2, "Vừa"), (ID_LIGHT + 3, "Sáng"));
+        AddRow("Giới hạn sạc", [.. MachineControl.ARR_CHARGE.Select(i => (ID_CHARGE + i, $"{i}%")), (ID_FULL, "Đầy 1 lần")]);
+        y -= 16;
         _lstBtn.Add(new Btn(ID_OPEN, "Mở đầy đủ", PAD, y, INNER, 34));
         _objSize = new RECT { Right = S(WIDTH), Bottom = S(y + 50) };
+
+        void AddRow(string strLabel, params (int Id, string Label)[] arr) { AddGroup(() => strLabel, PAD, y, INNER, arr); y += ROW; }
     }
 
-    private void AddGroup(string strLabel, params (int Id, string Label)[] arr)
+    // Kiểu quạt lưu riêng từng chế độ máy
+    private string FanLabel()
     {
-        int y = 256 + _lstGroup.Count * ROW;
-        _lstGroup.Add((strLabel, y));
-        int intW = (INNER - 4) / arr.Length;
-        for (int i = 0; i < arr.Length; i++) _lstBtn.Add(new Btn(arr[i].Id, arr[i].Label, PAD + 2 + i * intW, y + 2, intW, 28));
+        string strMode = _objState.Mode is >= 0 and < 3 and var i ? $"Quạt khi {MachineControl.ARR_MODE[i]}" : "Quạt";
+        return _objState.FanLocked ? "Quạt: đang khoá" : _objState.Fan == FanCurve.CUSTOM ? strMode + ": tự chỉnh" : strMode;
+    }
+
+    // Mức thấp nhất từ 60 Hz và mức cao nhất
+    private static List<int> HzList()
+    {
+        if (_lstHz.Count == 0 && LaptopScreen.Find() is string strScreen && LaptopScreen.GetSupported(strScreen).Where(i => i >= 60).ToList() is { Count: > 0 } lst)
+            _lstHz.AddRange(new[] { lst[0], lst[^1] }.Distinct());
+        return _lstHz.Count > 0 ? _lstHz : [60, 144];
+    }
+
+    private void AddGroup(Func<string> fnLabel, int x, int y, int w, params (int Id, string Label)[] arr)
+    {
+        _lstGroup.Add(new Group(fnLabel, x, y, w));
+        int intW = (w - 4) / arr.Length;
+        for (int i = 0; i < arr.Length; i++) _lstBtn.Add(new Btn(arr[i].Id, arr[i].Label, x + 2 + i * intW, y + 2, intW, 28));
     }
 
     private int S(int i) => i * _intDpi / 96;
@@ -180,7 +216,12 @@ internal sealed class QuickPanel
         Set(ref _intFocus, i);
     }
 
-    private bool IsEnabled(Btn obj) => _objState.Active || obj.Id == ID_OPEN;
+    private bool IsEnabled(Btn obj) => obj.Id == ID_OPEN || _objState.Active && obj.Id switch
+    {
+        > ID_HZ => _objState.Hz != null,
+        ID_FAN + 1 => !_objState.FanLocked,
+        _ => true
+    };
 
     private bool IsSelected(Btn obj) => obj.Id switch
     {
@@ -189,6 +230,10 @@ internal sealed class QuickPanel
         ID_FULL => _objState.ChargeFull,
         >= ID_MODE and < ID_MODE + 3 => _objState.Mode == obj.Id - ID_MODE,
         >= ID_PRESET and < ID_PRESET + Core.Preset.MAX => _objState.Preset == obj.Id - ID_PRESET,
+        >= ID_FAN and < ID_FAN + 2 => _objState.Fan == obj.Id - ID_FAN,
+        >= ID_COOL and < ID_COOL + 2 => _objState.Cool == obj.Id - ID_COOL,
+        >= ID_LIGHT and < ID_LIGHT + 4 => _objState.Light == obj.Id - ID_LIGHT,
+        > ID_HZ => _objState.Hz == obj.Id - ID_HZ,
         > ID_CHARGE => !_objState.ChargeFull && _objState.Charge == obj.Id - ID_CHARGE,
         _ => false
     };
@@ -259,7 +304,7 @@ internal sealed class QuickPanel
             GdipGraphicsClear(ptrG, BG);
             for (int i = 0; i < 2; i++) Round(ptrG, Box(PAD + i * 168, 62, 160, 84), S(10), GROUP);
             for (int i = 0; i < 3; i++) Round(ptrG, Box(PAD + i * 112, 154, 104, 68), S(10), GROUP);
-            foreach ((_, int y) in _lstGroup) Round(ptrG, Box(PAD, y, INNER, 32), S(8), GROUP);
+            foreach (Group o in _lstGroup) Round(ptrG, Box(o.X, o.Y, o.W, 32), S(8), GROUP);
             for (int i = 0; i < _lstBtn.Count; i++)
             {
                 Btn b = _lstBtn[i];
@@ -268,8 +313,8 @@ internal sealed class QuickPanel
                 int intR = S(boolOpen ? 8 : 6);
                 if (_intFocus == i)
                 {
-                    int g = S(2);
-                    Round(ptrG, new RECT { Left = r.Left - g, Top = r.Top - g, Right = r.Right + g, Bottom = r.Bottom + g }, intR + g, RING);
+                    int e = S(2);
+                    Round(ptrG, new RECT { Left = r.Left - e, Top = r.Top - e, Right = r.Right + e, Bottom = r.Bottom + e }, intR + e, RING);
                     if (!boolOpen) Round(ptrG, r, intR, GROUP);
                 }
                 if (boolOpen) Round(ptrG, r, intR, boolHot ? PRIMARY_HOVER : PRIMARY);
@@ -321,7 +366,7 @@ internal sealed class QuickPanel
         Tile(1, "Pin", r?.BatteryPct is double p ? $"{p:0}%" : "–", r is { Ac: true } ? r.ChargeW >= 1 ? $"đang sạc {r.ChargeW:0} W" : "cắm điện" : "chạy pin");
         Tile(2, "RAM", s == null ? "–" : $"{s.RamPct:0}%", s == null ? "" : $"{Num(s.RamUsed)}/{Num(s.RamTotal)} GB");
 
-        foreach ((string strLabel, int y) in _lstGroup) Line(strLabel, _ptrFontText, MUTED, PAD, y - 20, INNER, 16);
+        foreach (Group o in _lstGroup) Line(o.Label(), _ptrFontText, MUTED, o.X, o.Y - 20, o.W, 16);
         foreach (Btn b in _lstBtn)
             Text(ptrDc, b.Label, _ptrFontBtn, b.Id == ID_OPEN ? CARD : IsSelected(b) ? TEXT : IsEnabled(b) ? MUTED : DISABLED, Box(b.X, b.Y, b.W, b.H), CENTER | DOTS);
     }

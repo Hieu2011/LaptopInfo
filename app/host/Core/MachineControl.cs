@@ -107,6 +107,17 @@ internal sealed class MachineControl(AsusAcpi objAcpi)
     public bool IsGpuLimitOk { get; private set; } = true;
     public bool HasGpuLimit() => new[] { GPU_BASE, GPU_EXTRA, GPU_BOOST, GPU_TARGET }.All(i => objAcpi.DeviceGet(i) >= 0);
 
+    /// <summary>Đổi giới hạn card; máy không nhận thì tự về mức hãng rồi ném lỗi. Trả về máy có nhận chế độ không.</summary>
+    public bool ChangeGpuLimit(Action<ControlConfig> fnChange)
+    {
+        ControlConfig objCfg = ControlConfig.Update(fnChange);
+        int intMode = objCfg.Mode(PowerPlan.IsAc());
+        bool boolOk = ApplyMode(intMode, objCfg);
+        if (IsGpuLimitOk) return boolOk;
+        ApplyMode(intMode, ControlConfig.Update(c => c.Set("gpulim", 0)));
+        throw new InvalidOperationException("Máy không nhận giới hạn card, đã về mức của hãng");
+    }
+
     // Đặt lại chế độ là firmware về mức hãng → gọi sau ApplyMode, chỉ gửi khi cần hạ
     private bool ApplyGpuLimit(ControlConfig objCfg)
     {
@@ -155,6 +166,21 @@ internal sealed class MachineControl(AsusAcpi objAcpi)
     /// <summary>Có gửi đường quạt không. FX608 chỉ nhận giới hạn W khi đã có đường quạt → đặt W thì gửi kèm đường của hãng.</summary>
     public bool UsesFanCurve(int intMode, ControlConfig objCfg) =>
         !FanCurve.IsLocked(objCfg) && (FanCurve.Kind(objCfg, intMode) != FanCurve.FACTORY || objCfg.Get($"watt_{intMode}", 0) > 0) && HasFanGuard();
+
+    /// <summary>Đổi kiểu quạt của 1 chế độ; máy không nhận thì tự về quạt của hãng rồi ném lỗi.</summary>
+    public void ChangeFan(int intMode, int intKind, Action<ControlConfig> fnChange)
+    {
+        if (intKind != FanCurve.FACTORY)
+        {
+            if (FanCurve.ReadFactory(objAcpi, intMode, false) == null || FanCurve.ReadFactory(objAcpi, intMode, true) == null) throw new InvalidOperationException("BIOS không hỗ trợ chỉnh quạt");
+            if (FanCurve.IsLocked(ControlConfig.Load())) throw new InvalidOperationException("Phần chỉnh quạt đang khoá vì lần trước quạt đứng lúc máy nóng");
+            if (!HasFanGuard()) throw new InvalidOperationException("Phần chạy nền chưa bật nên không có gì canh quạt, chưa chỉnh được");
+        }
+        ControlConfig objCfg = ControlConfig.Update(fnChange);
+        if (objCfg.Mode(PowerPlan.IsAc()) != intMode || ApplyMode(intMode, objCfg)) return;
+        ControlConfig.Update(c => c.Set($"fan_{intMode}", FanCurve.FACTORY));
+        throw new InvalidOperationException("BIOS không nhận đường quạt này, đã về quạt của hãng");
+    }
 
     /// <summary>Đặt lại chế độ = firmware bỏ đường tự chỉnh, về quạt của hãng.</summary>
     public bool ReleaseFan(int intMode) => objAcpi.DeviceSet(MODE, intMode);

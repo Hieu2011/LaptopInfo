@@ -78,6 +78,7 @@ internal sealed class TrayWindow : IDisposable
                     CheckOwner(false);
                     if (ptrW == 1) StopAutoEco(); // anh vừa tự chọn card trong cửa sổ app
                     UpdateTip();
+                    QuickPanel.Sync();
                     return 0;
                 case WM_FLUSH: Flush(); return 1;
                 case WM_HOTKEY_EVENT: OnHotkey((int)ptrW); return 0;
@@ -388,14 +389,29 @@ internal sealed class TrayWindow : IDisposable
         UpdateTip();
     }
 
-    private void StepLight(int intDelta, bool boolSend)
+    private void StepLight(int intDelta, bool boolSend) =>
+        Balloon("Đèn phím: " + ARR_LIGHT[SetLight(i => intDelta == 0 ? (i + 1) % 4 : i + intDelta, boolSend)]);
+
+    private int SetLight(Func<int, int> fnLevel, bool boolSend)
     {
         bool boolAc = PowerPlan.IsAc();
-        ControlConfig objCfg = ControlConfig.Update(c =>
-            c.Set(boolAc ? "kbd_ac" : "kbd_dc", intDelta == 0 ? (c.Keyboard(boolAc) + 1) % 4 : Math.Clamp(c.Keyboard(boolAc) + intDelta, 0, 3)));
-        if (boolSend) Work(() => _objControl.ApplyKeyboard(objCfg.Keyboard(boolAc)));
-        Balloon("Đèn phím: " + ARR_LIGHT[objCfg.Keyboard(boolAc)]);
+        int intLevel = ControlConfig.Update(c => c.Set(boolAc ? "kbd_ac" : "kbd_dc", Math.Clamp(fnLevel(c.Keyboard(boolAc)), 0, 3))).Keyboard(boolAc);
+        if (boolSend) Work(() => _objControl.ApplyKeyboard(intLevel));
         SetKeyboardTimer();
+        return intLevel;
+    }
+
+    // Đổi ở luồng phụ, xong mới cập nhật canh quạt và bảng nhỏ (kể cả lúc máy không nhận)
+    private void Change(Action fn) => Work(() =>
+    {
+        try { fn(); }
+        finally { PostMessageW(_ptrHwnd, WM_RELOAD, 0, 0); }
+    });
+
+    private void SetFanKind(int intKind)
+    {
+        int intMode = ControlConfig.Load().Mode(PowerPlan.IsAc());
+        Change(() => _objControl.ChangeFan(intMode, intKind, c => c.Set($"fan_{intMode}", intKind)));
     }
 
     // Chỉ chạy đồng hồ 1 giây khi đèn phím đang bật và có hẹn giờ tắt
@@ -447,19 +463,25 @@ internal sealed class TrayWindow : IDisposable
     private PanelState PanelNow()
     {
         ControlConfig objCfg = ControlConfig.Load();
-        if (_boolActive) return new PanelState(true, "LaptopCare đang điều khiển máy", objCfg.Mode(PowerPlan.IsAc()), objCfg.ChargeLimit, objCfg.ChargeFull, PresetNow(objCfg));
+        bool boolAc = PowerPlan.IsAc();
+        int intMode = objCfg.Mode(boolAc);
+        int? intHz = HzNow();
+        if (_boolActive) return new PanelState(true, "LaptopCare đang điều khiển máy", intMode, objCfg.ChargeLimit, objCfg.ChargeFull, PresetNow(objCfg, intHz),
+            intHz, objCfg.Keyboard(boolAc), FanCurve.Kind(objCfg, intMode), FanCurve.IsLocked(objCfg), objCfg.Get("gpulim", 0));
         bool boolGHelper = MachineControl.IsGHelperRunning();
         string strFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "GHelper", "config.json"), strJson = "";
         try { if (boolGHelper) strJson = File.ReadAllText(strFile); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         return new PanelState(false, boolGHelper ? "G-Helper đang giữ máy, bảng này chỉ xem" : "Đang chỉ xem. Mở đầy đủ để giao quyền",
-            JsonInt(strJson, "performance_mode"), JsonInt(strJson, "charge_limit"), false, -1);
+            JsonInt(strJson, "performance_mode"), JsonInt(strJson, "charge_limit"), false, -1,
+            intHz, JsonInt(strJson, boolAc ? "keyboard_brightness" : "keyboard_brightness_ac"), -1, false, -1); // G-Helper đặt tên ngược: _ac là lúc chạy pin
     }
 
-    private int PresetNow(ControlConfig objCfg)
+    private static int? HzNow() => LaptopScreen.Find() is string strScreen ? LaptopScreen.GetHz(strScreen) : null;
+
+    private int PresetNow(ControlConfig objCfg, int? intHz)
     {
         bool? boolEco = _objControl.GetEco();
-        int? intHz = LaptopScreen.Find() is string strScreen ? LaptopScreen.GetHz(strScreen) : null;
         return Preset.Load(objCfg).Find(p => p.IsActive(objCfg, boolEco, intHz))?.Slot ?? -1;
     }
 
@@ -496,7 +518,7 @@ internal sealed class TrayWindow : IDisposable
         AppendMenuW(ptrMenu, MF_GRAYED, 0, Summary());
         if (!_boolActive) AppendMenuW(ptrMenu, MF_GRAYED, 0, objCfg.Enabled ? "G-Helper đang chạy nên LaptopCare chỉ xem" : "Chế độ chỉ xem (G-Helper điều khiển)");
         AppendMenuW(ptrMenu, MF_SEPARATOR, 0, null);
-        int intMode = objCfg.Mode(PowerPlan.IsAc()), intPreset = _boolActive ? PresetNow(objCfg) : -1;
+        int intMode = objCfg.Mode(PowerPlan.IsAc()), intPreset = _boolActive ? PresetNow(objCfg, HzNow()) : -1;
         List<Preset> lstPreset = Preset.Load(objCfg);
         foreach (Preset p in lstPreset)
             AppendMenuW(ptrMenu, intOff | (intPreset == p.Slot ? MF_CHECKED : 0), (UIntPtr)(ID_PRESET + p.Slot), p.Name.Replace("&", "&&"));
@@ -539,6 +561,12 @@ internal sealed class TrayWindow : IDisposable
                 ControlConfig objFull = ControlConfig.Update(c => c.Set("charge_full", c.ChargeFull ? 0 : 1));
                 Work(() => _objControl.ApplyCharge(objFull));
                 break;
+            case >= ID_FAN and < ID_FAN + 2 when _boolActive: SetFanKind(intId - ID_FAN); break;
+            case >= ID_COOL and < ID_COOL + 2 when _boolActive:
+                Change(() => { if (!_objControl.ChangeGpuLimit(c => c.Set("gpulim", intId - ID_COOL))) Notify("Máy không nhận chế độ mới"); });
+                break;
+            case >= ID_LIGHT and < ID_LIGHT + 4 when _boolActive: SetLight(_ => intId - ID_LIGHT, true); break;
+            case > ID_HZ when _boolActive: Change(() => LaptopScreen.SetHz(intId - ID_HZ)); break;
             case >= ID_MODE and < ID_MODE + 3 when _boolActive: SetMode(intId - ID_MODE); break;
             case >= ID_PRESET and < ID_PRESET + Preset.MAX when _boolActive: SetPreset(intId - ID_PRESET); break;
             case > ID_CHARGE when _boolActive:
