@@ -146,7 +146,7 @@ Dự kiến thay trong 10 năm:
 
 ## 12. App LaptopCare
 
-- **Cài / cập nhật:** sửa code xong chạy `powershell -ExecutionPolicy Bypass -File app\update.ps1` (build web → host → agent rồi cài; app vẫn mở được lúc build, build lỗi thì bản đang dùng giữ nguyên). Gỡ: `app\install.ps1 -Uninstall`. App nằm ở `%LocalAppData%\Programs\LaptopCare`, số liệu ở `%LocalAppData%\LaptopCare` (nhật ký giữ 90 ngày).
+- **Cài / cập nhật:** sửa code xong chạy `powershell -ExecutionPolicy Bypass -File app\update.ps1` (build cửa sổ `lite` → phần chạy nền `agent` rồi cài; `host` là phần dùng chung; app vẫn mở được lúc build, build lỗi thì bản đang dùng giữ nguyên). Gỡ: `app\install.ps1 -Uninstall`. App nằm ở `%LocalAppData%\Programs\LaptopCare`, số liệu ở `%LocalAppData%\LaptopCare` (nhật ký giữ 90 ngày).
 - **Quyền điều khiển:** mặc định chỉ xem, G-Helper vẫn điều khiển. Bấm "Dùng LaptopCare" ở trang Điều khiển máy thì app thoát G-Helper và tắt tự chạy của nó; bấm "Trả lại G-Helper" để quay về. Không bao giờ để 2 app cùng ghi.
 - **Thử 1–2 tuần, giữ G-Helper còn cài.** Ổn hết (phím Fn, sạc 60%, Eco ↔ Standard, sau Sleep) mới tính chuyện gỡ G-Helper.
 - **Số W và tiền điện là ước tính** (lệch khoảng 10–15%, chưa gồm màn rời), giá EVN 5 bậc từ 01/11/2026.

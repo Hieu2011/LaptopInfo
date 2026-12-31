@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
-    <AssemblyName>LaptopCare.Lite</AssemblyName>
+    <AssemblyName>LaptopCare</AssemblyName>
     <RootNamespace>LaptopCare.Lite</RootNamespace>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationIcon>..\host\app.ico</ApplicationIcon>
@@ -18,7 +18,7 @@
     <EventSourceSupport>false</EventSourceSupport>
   </PropertyGroup>
 
-  <!-- Dùng chung phần đọc số liệu + gửi lệnh với bản WebView2 -->
+  <!-- Dùng chung phần đọc số liệu + gửi lệnh với phần chạy nền -->
   <ItemGroup>
     <Compile Include="..\host\Core\*.cs" LinkBase="Core" />
     <Compile Include="..\host\Services\*.cs" LinkBase="Services" />

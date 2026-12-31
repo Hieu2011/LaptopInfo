@@ -6,16 +6,14 @@ $ErrorActionPreference = 'Stop'
 
 $strDest = Join-Path $env:LOCALAPPDATA 'Programs\LaptopCare'
 $strLink = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\LaptopCare.lnk'
-$strLinkLite = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\LaptopCare (ban nhe).lnk'
 $strTask = 'LaptopCare'
-$strHost = Join-Path $PSScriptRoot 'host\bin\Release\net9.0-windows'
 $strLite = Join-Path $PSScriptRoot 'lite\bin\Release\net9.0-windows'
 $strAgent = Join-Path $PSScriptRoot 'agent\bin\Release\net9.0-windows'
 
 function Stop-LaptopCare {
     # Dong nhe nhang de phan chay nen ghi not so lieu va go icon khay
     $ErrorActionPreference = 'Continue'
-    foreach ($strName in 'LaptopCare', 'LaptopCare.Lite', 'LaptopCare.Agent') {
+    foreach ($strName in 'LaptopCare', 'LaptopCare.Agent') {
         foreach ($objProc in @(Get-Process -Name $strName -ErrorAction SilentlyContinue)) {
             $null = taskkill.exe /PID $objProc.Id
             if (-not $objProc.WaitForExit(8000)) { throw "$strName chua dong duoc, dong tay roi chay lai" }
@@ -35,34 +33,29 @@ if ($Uninstall) {
     }
     Stop-LaptopCare
     if (Get-ScheduledTask -TaskName $strTask -ErrorAction SilentlyContinue) { Unregister-ScheduledTask -TaskName $strTask -Confirm:$false }
-    foreach ($strFile in $strLink, $strLinkLite) { if (Test-Path $strFile) { Remove-Item $strFile } }
+    if (Test-Path $strLink) { Remove-Item $strLink }
     if (Test-Path $strDest) { Remove-Item $strDest -Recurse }
     "Da go. So lieu con o $env:LOCALAPPDATA\LaptopCare"
     exit 0
 }
 
-foreach ($strFile in "$strHost\LaptopCare.exe", "$strHost\wwwroot\index.html", "$strLite\LaptopCare.Lite.exe", "$strAgent\LaptopCare.Agent.exe") {
+foreach ($strFile in "$strLite\LaptopCare.exe", "$strAgent\LaptopCare.Agent.exe") {
     if (-not (Test-Path $strFile)) { throw "Chua build: thieu $strFile" }
 }
 
-$arrOpen = @('LaptopCare', 'LaptopCare.Lite' | Where-Object { Get-Process -Name $_ -ErrorAction SilentlyContinue })
+$boolOpen = [bool](Get-Process -Name 'LaptopCare' -ErrorAction SilentlyContinue)
 # Tam ngung lich de Windows khong bat lai giua luc dang chep file; loi giua chung thi mo lich lai
 $objOld = Get-ScheduledTask -TaskName $strTask -ErrorAction SilentlyContinue
 if ($objOld) { $null = $objOld | Disable-ScheduledTask }
 trap { if ($objOld) { $null = $objOld | Enable-ScheduledTask }; break }
 Stop-LaptopCare
-Copy-Build $strHost $strDest '/E'
-Copy-Build $strLite $strDest '/E'
+Copy-Build $strLite $strDest '/MIR' # bo luon file ban cu
 Copy-Build $strAgent $strDest '/E'
-Copy-Build "$strHost\wwwroot" "$strDest\wwwroot" '/MIR' # bo file giao dien cu
 
-$objShell = New-Object -ComObject WScript.Shell
-foreach ($arr in @($strLink, 'LaptopCare.exe'), @($strLinkLite, 'LaptopCare.Lite.exe')) {
-    $objLink = $objShell.CreateShortcut($arr[0])
-    $objLink.TargetPath = "$strDest\$($arr[1])"
-    $objLink.WorkingDirectory = $strDest
-    $objLink.Save()
-}
+$objLink = (New-Object -ComObject WScript.Shell).CreateShortcut($strLink)
+$objLink.TargetPath = "$strDest\LaptopCare.exe"
+$objLink.WorkingDirectory = $strDest
+$objLink.Save()
 
 # Chay nen luc dang nhap, quyen thuong, chay ca khi dung pin, khong gioi han thoi gian
 $strUser = "$env:USERDOMAIN\$env:USERNAME"
@@ -82,6 +75,6 @@ $null = Register-ScheduledTask @objParam -Force
 $strOff = 'HKCU:\Software\LaptopCare.AgentOff' # dau "da tu thoat", cai lai la chay lai
 if (Test-Path $strOff) { Remove-Item $strOff }
 Start-ScheduledTask -TaskName $strTask
-foreach ($strName in $arrOpen) { Start-Process "$strDest\$strName.exe" -WorkingDirectory $strDest } # dang mo thi mo lai
+if ($boolOpen) { Start-Process "$strDest\LaptopCare.exe" -WorkingDirectory $strDest } # dang mo thi mo lai
 "Da cai vao $strDest"
 exit 0
