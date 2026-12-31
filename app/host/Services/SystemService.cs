@@ -1,6 +1,5 @@
 // Trạng thái máy cho trang Tổng quan: G-Helper, GPU, nhiệt, quạt, RAM, CPU, ổ đĩa. Author: Nguyễn Trung Hiếu
 using System.Diagnostics;
-using System.Management;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using LaptopCare.Core;
@@ -47,28 +46,11 @@ public sealed class SystemService : IDisposable
         catch (Exception ex) when (ex is IOException or JsonException) { return new GHelperState(true, null, null, null); }
     }
 
-    /// <summary>Chỉ đọc danh sách PnP (không gọi driver NVIDIA) → không đánh thức card ở Eco.</summary>
+    /// <summary>Chỉ hỏi trạng thái PnP (không gọi driver NVIDIA) → không đánh thức card ở Eco. Hỏi thẳng Windows ~1 ms, qua WMI mất ~400 ms.</summary>
     public GpuState GetGpu()
     {
-        string? strDName = null, strDStatus = null, strIName = null;
-        bool boolActive = false;
-        try
-        {
-            using var objSearcher = new ManagementObjectSearcher("SELECT Name, Status, ConfigManagerErrorCode FROM Win32_PnPEntity WHERE PNPClass = 'Display'");
-            foreach (ManagementObject objRow in objSearcher.Get())
-            {
-                string strName = objRow["Name"]?.ToString() ?? "";
-                if (strName.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase))
-                {
-                    strDName = strName;
-                    strDStatus = objRow["Status"]?.ToString();
-                    boolActive = strDStatus == "OK" && Convert.ToUInt32(objRow["ConfigManagerErrorCode"] ?? 0u) == 0;
-                }
-                else strIName ??= strName;
-            }
-        }
-        catch (ManagementException) { }
-        return new GpuState(boolActive, strDName, strDStatus ?? "Đã ngắt (Eco)", strIName);
+        DgpuState objState = DgpuInfo.GetState();
+        return new GpuState(objState.Power != "off" && objState.Problem == 0, null, objState.Power, null);
     }
 
     public SensorState GetSensors(bool boolDgpuActive)

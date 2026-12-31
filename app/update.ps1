@@ -12,6 +12,7 @@ function Invoke-Step([string]$strName, [scriptblock]$objRun) {
 # Giao dien truoc: host chep web\dist vao wwwroot
 Invoke-Step 'Build giao dien' { npm.cmd --prefix "$PSScriptRoot\web" run build }
 Invoke-Step 'Build cua so app' { dotnet build "$PSScriptRoot\host" -c Release -v q --nologo }
+Invoke-Step 'Build cua so ban nhe' { dotnet build "$PSScriptRoot\lite" -c Release -v q --nologo }
 Invoke-Step 'Build phan chay nen' { dotnet build "$PSScriptRoot\agent" -c Release -v q --nologo }
 
 '== Cai'

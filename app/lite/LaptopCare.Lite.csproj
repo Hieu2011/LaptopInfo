@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>LaptopCare.Lite</AssemblyName>
+    <RootNamespace>LaptopCare.Lite</RootNamespace>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationIcon>..\host\app.ico</ApplicationIcon>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- Giữ RAM thấp: 1 heap, không luồng GC nền, không nạp ICU -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>false</TieredPGO>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <EventSourceSupport>false</EventSourceSupport>
+  </PropertyGroup>
+
+  <!-- Dùng chung phần đọc số liệu + gửi lệnh với bản WebView2 -->
+  <ItemGroup>
+    <Compile Include="..\host\Core\*.cs" LinkBase="Core" />
+    <Compile Include="..\host\Services\*.cs" LinkBase="Services" />
+    <PackageReference Include="System.Management" Version="9.0.23" />
+  </ItemGroup>
+
+</Project>

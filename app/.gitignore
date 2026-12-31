@@ -5,3 +5,5 @@ host/obj/
 *.user
 agent/bin/
 agent/obj/
+lite/bin/
+lite/obj/
