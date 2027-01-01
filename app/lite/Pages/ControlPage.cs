@@ -192,7 +192,7 @@ internal sealed class ControlPage : Page
                 Setting("Màu", c.KeyboardEffect == 2 ? "Hiệu ứng Đổi màu tự chạy qua các màu" : null, new Swatch("keyboardColor", Theme.Hex(intColor), () => PickColor(intColor), boolOn && c.KeyboardEffect != 2)),
                 Setting("Fn Lock", c.FnLockOk ? "Bật: F1–F12 chạy trực tiếp, giữ Fn mới ra phím chức năng" : "Máy này không nhận lệnh đổi Fn Lock nên app không bật/tắt được", new Toggle("fnLock", c.FnLock, b => Set("fnLock", b), boolOn && c.FnLockOk))),
             Cols(2,
-                Setting("Hiệu ứng", null, new Seg("keyboardEffect", c.KeyboardEffect, [(0, "Một màu"), (1, "Thở"), (2, "Đổi màu"), (10, "Nháy")], v => Set("keyboardEffect", v), boolOn)),
+                Setting("Hiệu ứng", null, new Seg("keyboardEffect", c.KeyboardEffect, MachineControl.ARR_EFFECT.Zip(MachineControl.ARR_EFFECT_NAME).ToArray(), v => Set("keyboardEffect", v), boolOn)),
                 Setting("Tự tắt khi không gõ", null, new Drop("keyboardTimeout", c.KeyboardTimeout, lstTime.ToArray(), v => Set("keyboardTimeout", v), boolOn).Wide(130)),
                 Setting("Đèn khi không dùng máy", "Lúc khởi động, ngủ và tắt máy", Rows(14, Light("kbdBoot", "Khởi động", c.KbdBoot), Light("kbdSleep", "Ngủ", c.KbdSleep), Light("kbdShutdown", "Tắt máy", c.KbdShutdown))))]) { MinCol = 400 });
     }

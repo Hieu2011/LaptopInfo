@@ -356,6 +356,7 @@ internal sealed class TrayWindow : IDisposable
             case 197: StepLight(-1, !boolAsus); break; // Fn+F2
             case 196: StepLight(1, !boolAsus); break; // Fn+F3
             case 199: StepLight(0, !boolAsus); break;
+            case 179: NextEffect(); break;                               // Fn+F4
             case 16: Work(() => _objControl.Universal(0x10)); break;     // Fn+F7 giảm sáng
             case 32: Work(() => _objControl.Universal(0x20)); break;     // Fn+F8 tăng sáng
             case 107: Press(0x5B, 0x11, 0x87); break;                    // touchpad: Win+Ctrl+F24
@@ -398,6 +399,18 @@ internal sealed class TrayWindow : IDisposable
         int intLevel = SetLight(i => intDelta == 0 ? (i + 1) % 4 : i + intDelta, boolSend);
         Osd.Show("Đèn phím: " + ARR_LIGHT[intLevel], intLevel);
         QuickPanel.Sync();
+    }
+
+    private void NextEffect()
+    {
+        int intNext = 0;
+        ControlConfig objCfg = ControlConfig.Update(c =>
+        {
+            intNext = (Array.IndexOf(MachineControl.ARR_EFFECT, c.Get("kbd_effect", 0)) + 1) % MachineControl.ARR_EFFECT.Length;
+            c.Set("kbd_effect", MachineControl.ARR_EFFECT[intNext]);
+        });
+        Work(() => { if (!_objControl.ApplyEffect(objCfg)) Notify("Máy không nhận hiệu ứng đèn phím"); });
+        Osd.Show("Hiệu ứng đèn: " + MachineControl.ARR_EFFECT_NAME[intNext] + (objCfg.Keyboard(PowerPlan.IsAc()) == 0 ? " (đèn đang tắt)" : ""));
     }
 
     private int SetLight(Func<int, int> fnLevel, bool boolSend)

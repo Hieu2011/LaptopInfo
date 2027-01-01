@@ -9,7 +9,8 @@ internal sealed class MachineControl(AsusAcpi objAcpi)
     public const int MIN_WATT = 35, MAX_WATT = 100;
     public static readonly int[] ARR_CHARGE = [60, 80, 100];             // firmware TUF chỉ nhận 3 mức này
     public static readonly string[] ARR_MODE = ["Balanced", "Turbo", "Silent"]; // đúng mã ASUS 0/1/2
-    public static readonly int[] ARR_EFFECT = [0, 1, 2, 10];             // một màu, thở, đổi màu dần, nháy
+    public static readonly int[] ARR_EFFECT = [0, 1, 2, 10];             // mã hiệu ứng đèn phím của ASUS
+    public static readonly string[] ARR_EFFECT_NAME = ["Một màu", "Thở", "Đổi màu", "Nháy"]; // cùng thứ tự ARR_EFFECT
     // Giới hạn card rời: chỉ hạ so với mức hãng (FX608JMI Balanced: 45 + 25 + 15 = 85 W, 87°C)
     public const int MIN_GPU_WATT = 50, MAX_GPU_WATT = 75, COOL_GPU_WATT = 70, MIN_GPU_TEMP = 75, MAX_GPU_TEMP = 87, COOL_GPU_TEMP = 80;
     private const int MIN_GPU_BOOST = 5;
