@@ -17,7 +17,7 @@ internal sealed record PanelState(bool Active, string Note, int Mode, int Charge
 internal sealed class QuickPanel
 {
     // Lệnh dùng chung với menu chuột phải
-    internal const int ID_OPEN = 1, ID_EXIT = 2, ID_FULL = 3, ID_ECO = 4, ID_STANDARD = 5, ID_APPS = 6, ID_MODE = 10, ID_PRESET = 20, ID_FAN = 30, ID_COOL = 40, ID_LIGHT = 50, ID_CHARGE = 100, ID_HZ = 1000;
+    internal const int ID_OPEN = 1, ID_EXIT = 2, ID_FULL = 3, ID_ECO = 4, ID_STANDARD = 5, ID_APPS = 6, ID_POWER = 7, ID_CLOSE = 8, ID_MODE = 10, ID_PRESET = 20, ID_FAN = 30, ID_COOL = 40, ID_LIGHT = 50, ID_CHARGE = 100, ID_HZ = 1000;
 
     private const uint BG = 0xFF111111, GROUP = 0xFF1F1F1F, SELECTED = 0xFF404040, HOVER = 0xFF2E2E2E, DISABLED = 0xFF8A8A8A, WARNING = 0xFFFBBF24;
     private const int WIDTH = 360, ROW = 60, PAD = 16, INNER = WIDTH - PAD * 2, HALF = 160, REFRESH_MS = 2000, WM_SNAP = 0x8001;
@@ -96,7 +96,9 @@ internal sealed class QuickPanel
         AddRow("Đèn phím", (ID_LIGHT, "Tắt"), (ID_LIGHT + 1, "Thấp"), (ID_LIGHT + 2, "Vừa"), (ID_LIGHT + 3, "Sáng"));
         AddRow("Giới hạn sạc", [.. MachineControl.ARR_CHARGE.Select(i => (ID_CHARGE + i, $"{i}%")), (ID_FULL, "Đầy 1 lần")]);
         y -= 16;
-        _lstBtn.Add(new Btn(ID_OPEN, "Mở đầy đủ", PAD, y, INNER, 34));
+        _lstBtn.Add(new Btn(ID_OPEN, "Mở đầy đủ", PAD, y, INNER - 208, 34));
+        _lstBtn.Add(new Btn(ID_CLOSE, "Tắt hết app", PAD + INNER - 200, y, 96, 34));
+        _lstBtn.Add(new Btn(ID_POWER, "Tắt máy", PAD + INNER - 96, y, 96, 34));
         _objSize = new RECT { Right = S(WIDTH), Bottom = S(y + 50) };
 
         void AddRow(string strLabel, params (int Id, string Label)[] arr) { AddGroup(() => strLabel, PAD, y, INNER, arr); y += ROW; }
@@ -216,7 +218,7 @@ internal sealed class QuickPanel
         Set(ref _intFocus, i);
     }
 
-    private bool IsEnabled(Btn obj) => obj.Id == ID_OPEN || _objState.Active && obj.Id switch
+    private bool IsEnabled(Btn obj) => obj.Id is ID_OPEN or ID_CLOSE or ID_POWER || _objState.Active && obj.Id switch
     {
         > ID_HZ => _objState.Hz != null,
         ID_FAN + 1 => !_objState.FanLocked,
@@ -242,7 +244,7 @@ internal sealed class QuickPanel
     {
         Btn obj = _lstBtn[intIndex];
         if (!IsEnabled(obj)) return;
-        if (obj.Id == ID_OPEN) Destroy();
+        if (obj.Id is ID_OPEN or ID_CLOSE or ID_POWER) Destroy();
         else if (obj.Id != ID_FULL && IsSelected(obj)) return; // đang ở mức này rồi, khỏi gửi lại
         _fnCommand(obj.Id);
         if (_boolClosed) return;
@@ -309,7 +311,7 @@ internal sealed class QuickPanel
             {
                 Btn b = _lstBtn[i];
                 RECT r = Box(b.X, b.Y, b.W, b.H);
-                bool boolOpen = b.Id == ID_OPEN, boolHot = IsEnabled(b) && (_intHover == i || _intDown == i);
+                bool boolPower = b.Id == ID_POWER, boolClose = b.Id == ID_CLOSE, boolOpen = b.Id == ID_OPEN || boolClose || boolPower, boolHot = IsEnabled(b) && (_intHover == i || _intDown == i);
                 int intR = S(boolOpen ? 8 : 6);
                 if (_intFocus == i)
                 {
@@ -317,7 +319,9 @@ internal sealed class QuickPanel
                     Round(ptrG, new RECT { Left = r.Left - e, Top = r.Top - e, Right = r.Right + e, Bottom = r.Bottom + e }, intR + e, RING);
                     if (!boolOpen) Round(ptrG, r, intR, GROUP);
                 }
-                if (boolOpen) Round(ptrG, r, intR, boolHot ? PRIMARY_HOVER : PRIMARY);
+                if (boolPower) Round(ptrG, r, intR, boolHot ? DANGER_HOVER : DANGER_BG);
+                else if (boolClose) Round(ptrG, r, intR, boolHot ? SELECTED : HOVER);
+                else if (boolOpen) Round(ptrG, r, intR, boolHot ? PRIMARY_HOVER : PRIMARY);
                 else if (IsSelected(b)) Round(ptrG, r, intR, SELECTED);
                 else if (boolHot) Round(ptrG, r, intR, HOVER);
             }
@@ -368,7 +372,7 @@ internal sealed class QuickPanel
 
         foreach (Group o in _lstGroup) Line(o.Label(), _ptrFontText, MUTED, o.X, o.Y - 20, o.W, 16);
         foreach (Btn b in _lstBtn)
-            Text(ptrDc, b.Label, _ptrFontBtn, b.Id == ID_OPEN ? CARD : IsSelected(b) ? TEXT : IsEnabled(b) ? MUTED : DISABLED, Box(b.X, b.Y, b.W, b.H), CENTER | DOTS);
+            Text(ptrDc, b.Label, _ptrFontBtn, b.Id == ID_OPEN ? CARD : b.Id == ID_POWER ? DANGER : b.Id == ID_CLOSE || IsSelected(b) ? TEXT : IsEnabled(b) ? MUTED : DISABLED, Box(b.X, b.Y, b.W, b.H), CENTER | DOTS);
     }
 
     // Ngưỡng lúc chơi game trong PLAN.md: dưới mức này để màu thường, khỏi báo động nhầm

@@ -38,7 +38,8 @@ internal sealed class TrayWindow : IDisposable
     private readonly LightEffect _objEffect;
     private volatile int _intEffect, _intRgb = -1; // hiệu ứng app đang tự đổi màu (0 = không) / màu gửi gần nhất
     private volatile bool _boolEffectBad;
-    private int _intEffectBusy;
+    private int _intEffectBusy, _intPowerBusy;
+    private volatile string _strLeft = ""; // app chưa đóng được khi tắt máy
 
     public TrayWindow()
     {
@@ -91,6 +92,7 @@ internal sealed class TrayWindow : IDisposable
                 case WM_HOTKEY_EVENT: OnHotkey((int)ptrW); return 0;
                 case WM_BALLOON: Balloon(_strBalloon); return 0;
                 case WM_OSD: Osd.Show(_strOsd); return 0;
+                case WM_LEFT: AskForce(); return 0;
                 case WM_DISPLAYCHANGE: SetCoalescableTimer(_ptrHwnd, TIMER_SCREEN, 2_000, IntPtr.Zero, 500); return 0; // chờ Windows sắp màn xong
                 case WM_POWERBROADCAST: OnPower((int)ptrW); return 1;
                 case WM_QUERYENDSESSION: Flush(); return 1;
@@ -645,6 +647,9 @@ internal sealed class TrayWindow : IDisposable
         AppendMenuW(ptrMenu, MF_STRING, ID_APPS, "App đang chạy");
         AppendMenuW(ptrMenu, MF_STRING, ID_OPEN, "Mở LaptopCare");
         AppendMenuW(ptrMenu, MF_STRING, ID_EXIT, "Thoát phần chạy nền");
+        AppendMenuW(ptrMenu, MF_SEPARATOR, 0, null);
+        AppendMenuW(ptrMenu, MF_STRING, ID_CLOSE, "Tắt hết app…");
+        AppendMenuW(ptrMenu, MF_STRING, ID_POWER, "Tắt máy…");
         GetCursorPos(out POINT objPt);
         SetForegroundWindow(_ptrHwnd); // thiếu dòng này menu không tự đóng khi bấm ra ngoài
         int intId = TrackPopupMenuEx(ptrMenu, 0x0100 | 0x0002, objPt.X, objPt.Y, _ptrHwnd, IntPtr.Zero);
@@ -660,6 +665,8 @@ internal sealed class TrayWindow : IDisposable
             case ID_OPEN: OpenWindow(); break;
             case ID_APPS: OpenWindow("--page apps"); break;
             case ID_EXIT: ConfirmExit(); break;
+            case ID_CLOSE: AskCloseApps(); break;
+            case ID_POWER: AskPowerOff(); break;
             case ID_ECO or ID_STANDARD when _boolActive:
                 if (intId == ID_STANDARD) StopAutoEco(); // anh muốn giữ card
                 Osd.Show("Đang đổi card rời, chờ vài giây…");
@@ -689,6 +696,63 @@ internal sealed class TrayWindow : IDisposable
         ? "Phím Fn, đèn phím, canh quạt và nhật ký nhiệt/điện sẽ ngưng. Quạt trở về theo hãng."
         : "Nhật ký nhiệt/điện sẽ ngưng ghi.") + "\n\nMở lại LaptopCare là phần này tự bật lại.",
         "Thoát", "Để chạy tiếp", () => { AgentOff.Set(); DestroyWindow(_ptrHwnd); });
+
+    // ---- Tắt hết app, tắt máy ----
+
+    private static string MatchNote() => GameCloser.InMatch() ? "Đang trong trận, rời giữa chừng có thể bị phạt.\n\n" : "";
+
+    private static string Names(List<string> lst) => string.Join(", ", lst.Take(5)) + (lst.Count > 5 ? $" và {lst.Count - 5} app nữa" : "");
+
+    private bool StartClosing()
+    {
+        bool boolStart = Interlocked.Exchange(ref _intPowerBusy, 1) == 0;
+        Osd.Show(boolStart ? "Đang đóng phần mềm…" : "Vẫn đang đóng phần mềm, chờ chút");
+        return boolStart;
+    }
+
+    private void AskCloseApps() => ConfirmDialog.Show(_ptrHwnd, "Tắt hết app?",
+        MatchNote() + "Đóng hết phần mềm và game đang mở, máy vẫn chạy. App nào hỏi lưu file thì để nguyên cho anh lưu.",
+        "Tắt hết", "Thôi", () =>
+        {
+            if (!StartClosing()) return;
+            Task.Run(() => // không qua Work: chờ app tới 20 giây, không được chặn phím Fn
+            {
+                try
+                {
+                    List<string> lstLeft = PowerOff.CloseAll();
+                    if (lstLeft.Count == 0) Flash("Đã đóng hết phần mềm");
+                    else Notify($"Chưa đóng: {Names(lstLeft)}. Có thể app đang hỏi lưu file.");
+                }
+                catch (Exception ex) { WriteError(ex); Notify(ex.Message); }
+                finally
+                {
+                    Interlocked.Exchange(ref _intPowerBusy, 0);
+                    GC.Collect(2, GCCollectionMode.Aggressive, true, true); // như SetPreset
+                }
+            });
+        });
+
+    private void AskPowerOff() => ConfirmDialog.Show(_ptrHwnd, "Tắt máy?",
+        MatchNote() + "Đóng hết phần mềm, kiểm lại rồi mới tắt máy. App nào còn hỏi lưu file thì máy chưa tắt.",
+        "Tắt máy", "Thôi", () =>
+        {
+            if (!StartClosing()) return;
+            Work(() => // xếp sau lệnh phần cứng đang chạy, không tắt máy giữa lúc đổi card
+            {
+                try
+                {
+                    List<string> lstLeft = PowerOff.CloseAll();
+                    if (lstLeft.Count == 0) { Flash("Đã đóng hết, đang tắt máy…"); PowerOff.Shutdown(false); return; }
+                    _strLeft = Names(lstLeft);
+                    PostMessageW(_ptrHwnd, WM_LEFT, 0, 0);
+                }
+                finally { Interlocked.Exchange(ref _intPowerBusy, 0); }
+            });
+        });
+
+    private void AskForce() => ConfirmDialog.Show(_ptrHwnd, "Chưa tắt máy, còn app đang mở",
+        $"Chưa đóng: {_strLeft}.\n\nCó thể app đang hỏi lưu file. Vẫn tắt thì phần chưa lưu sẽ mất.",
+        "Vẫn tắt", "Để anh xem lại", () => Work(() => PowerOff.Shutdown(true)));
 
     private string Summary() =>_objLast is LogRow r
         ? $"CPU {r.CpuC?.ToString() ?? "–"}°C · {(r.Ac ? $"~{r.WallW:0} W" : $"pin xả {r.DischargeW:0} W")} · Pin {r.BatteryPct:0}%"
