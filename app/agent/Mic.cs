@@ -1,4 +1,4 @@
-// Bật/tắt micro mặc định (Core Audio). Author: Nguyễn Trung Hiếu
+// Bật/tắt micro mặc định, đo mức âm lượng loa (Core Audio). Author: Nguyễn Trung Hiếu
 using System.Runtime.InteropServices;
 
 namespace LaptopCare.Agent;
@@ -16,6 +16,24 @@ internal static class Mic
         Marshal.ThrowExceptionForHR(objVolume.GetMute(out bool boolMute));
         Marshal.ThrowExceptionForHR(objVolume.SetMute(!boolMute, IntPtr.Zero));
         return !boolMute;
+    }
+
+    /// <summary>Đồng hồ mức âm thanh của loa mặc định; null khi không có loa.</summary>
+    public static IAudioMeterInformation? OpenMeter()
+    {
+        var objEnum = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+        IMMDevice? objDevice = null;
+        try
+        {
+            if (objEnum.GetDefaultAudioEndpoint(0, 1, out objDevice) != 0) return null;
+            Guid objIid = typeof(IAudioMeterInformation).GUID;
+            return objDevice.Activate(ref objIid, 1, IntPtr.Zero, out object objRaw) == 0 ? (IAudioMeterInformation)objRaw : null;
+        }
+        finally
+        {
+            if (objDevice != null) Marshal.ReleaseComObject(objDevice);
+            Marshal.ReleaseComObject(objEnum);
+        }
     }
 
     [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")] private class MMDeviceEnumerator;
@@ -50,4 +68,10 @@ internal static class Mic
         [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool boolMute, IntPtr ptr);
         [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool boolMute);
     }
+}
+
+[ComImport, Guid("C02216F6-8C67-4B5B-9D00-D008E73E0064"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+internal interface IAudioMeterInformation
+{
+    [PreserveSig] int GetPeakValue(out float fltPeak);
 }

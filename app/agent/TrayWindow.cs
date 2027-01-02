@@ -11,7 +11,7 @@ namespace LaptopCare.Agent;
 
 internal sealed class TrayWindow : IDisposable
 {
-    private const int TIMER_SAMPLE = 1, TIMER_KEYBOARD = 2, TIMER_POWER = 3, TIMER_ECO_FIX = 4, TIMER_FAN = 5, TIMER_AUTO_ECO = 6, TIMER_SCREEN = 7;
+    private const int TIMER_SAMPLE = 1, TIMER_KEYBOARD = 2, TIMER_POWER = 3, TIMER_ECO_FIX = 4, TIMER_FAN = 5, TIMER_AUTO_ECO = 6, TIMER_SCREEN = 7, TIMER_EFFECT = 8;
     private const int FLUSH_ROWS = 10; // ghi đĩa mỗi 10 phút → đỡ mòn SSD
     private static readonly string[] ARR_LIGHT = ["Tắt", "Thấp", "Vừa", "Sáng"];
 
@@ -35,12 +35,17 @@ internal sealed class TrayWindow : IDisposable
     private DateTime _dtDaily = DateTime.MinValue;
     private volatile string _strBalloon = "", _strOsd = "";
     private long _intLastSleep;
+    private readonly LightEffect _objEffect;
+    private volatile int _intEffect, _intRgb = -1; // hiệu ứng app đang tự đổi màu (0 = không) / màu gửi gần nhất
+    private volatile bool _boolEffectBad;
+    private int _intEffectBusy;
 
     public TrayWindow()
     {
         ControlConfig.Saved = TellWindow;
         _objControl = new MachineControl(_objAcpi);
         _objSampler = new Sampler(_objAcpi);
+        _objEffect = new LightEffect(_objAcpi, _objControl);
         _fnProc = OnMessage;
         ModernLook();
         IntPtr ptrInst = GetModuleHandleW(null);
@@ -113,6 +118,9 @@ internal sealed class TrayWindow : IDisposable
                 break;
             case TIMER_FAN:
                 FanCheck();
+                break;
+            case TIMER_EFFECT:
+                EffectTick();
                 break;
             case TIMER_POWER:
                 KillTimer(_ptrHwnd, TIMER_POWER);
@@ -404,12 +412,14 @@ internal sealed class TrayWindow : IDisposable
     private void NextEffect()
     {
         int intNext = 0;
+        bool boolSoft = _intEffect != 0;
         ControlConfig objCfg = ControlConfig.Update(c =>
         {
             intNext = (Array.IndexOf(MachineControl.ARR_EFFECT, c.Get("kbd_effect", 0)) + 1) % MachineControl.ARR_EFFECT.Length;
             c.Set("kbd_effect", MachineControl.ARR_EFFECT[intNext]);
         });
-        Work(() => { if (!_objControl.ApplyEffect(objCfg)) Notify("Máy không nhận hiệu ứng đèn phím"); });
+        if (!boolSoft) Work(() => { if (!_objControl.ApplyEffect(objCfg)) Notify("Máy không nhận hiệu ứng đèn phím"); });
+        SetEffectTimer(objCfg); // rời hiệu ứng tự đổi màu thì gửi kiểu mới ở đây
         Osd.Show("Hiệu ứng đèn: " + MachineControl.ARR_EFFECT_NAME[intNext] + (objCfg.Keyboard(PowerPlan.IsAc()) == 0 ? " (đèn đang tắt)" : ""));
     }
 
@@ -446,21 +456,86 @@ internal sealed class TrayWindow : IDisposable
         if (_boolActive && objCfg.Keyboard(PowerPlan.IsAc()) > 0 && objCfg.Get("kbd_timeout", 15) > 0)
             SetCoalescableTimer(_ptrHwnd, TIMER_KEYBOARD, 1_000, IntPtr.Zero, 200);
         else KillTimer(_ptrHwnd, TIMER_KEYBOARD);
+        SetEffectTimer(objCfg);
+    }
+
+    // ---- Hiệu ứng app tự đổi màu: đồng hồ chỉ chạy lúc đèn phím đang sáng ----
+
+    private void SetEffectTimer(ControlConfig objCfg)
+    {
+        int intNew = objCfg.Get("kbd_effect", 0), intTimeout = objCfg.Get("kbd_timeout", 15);
+        if (!_boolActive || !MachineControl.IsSoftEffect(intNew)) intNew = 0;
+        if (intNew != _intEffect)
+        {
+            _boolEffectBad = false;
+            _intEffect = intNew;
+            if (intNew == 0 && _boolActive) Work(() => _objControl.ApplyEffect(ControlConfig.Load())); // trả về kiểu của bàn phím
+        }
+        _intRgb = -1; // gửi lại màu, phòng khi máy vừa thức đã quên
+        _objEffect.Load(objCfg);
+        if (intNew != 0 && !_boolEffectBad && _boolLightOn && objCfg.Keyboard(PowerPlan.IsAc()) > 0 && (intTimeout <= 0 || IdleMs() < intTimeout * 1000L))
+        {
+            uint intMs = _objEffect.Interval(intNew);
+            SetCoalescableTimer(_ptrHwnd, TIMER_EFFECT, intMs, IntPtr.Zero, intMs / 5);
+            EffectTick();
+        }
+        else KillTimer(_ptrHwnd, TIMER_EFFECT);
+    }
+
+    private void EffectTick()
+    {
+        int intEffect = _intEffect;
+        if (intEffect == 0 || _boolEffectBad || Interlocked.Exchange(ref _intEffectBusy, 1) == 1) return;
+        Task.Run(() =>
+        {
+            bool boolLock = false;
+            try
+            {
+                if (_objEffect.Next(intEffect) is not int intRgb || intRgb == _intRgb) return;
+                boolLock = Monitor.TryEnter(_objWork, 50);       // đang đổi card / chế độ thì nhường
+                if (!boolLock || _intEffect != intEffect) return; // vừa đổi kiểu khác
+                if (_objControl.ShowColor(intRgb)) _intRgb = intRgb;
+                else StopEffect("Máy không nhận hiệu ứng đèn này");
+            }
+            catch (Exception ex)
+            {
+                WriteError(ex);
+                StopEffect("Hiệu ứng đèn phím bị lỗi nên đã dừng: " + ex.Message);
+            }
+            finally
+            {
+                if (boolLock) Monitor.Exit(_objWork);
+                Volatile.Write(ref _intEffectBusy, 0);
+            }
+        });
+    }
+
+    // Dừng tới khi anh chọn kiểu khác, không thử lại liên tục
+    private void StopEffect(string strWhy)
+    {
+        _boolEffectBad = true;
+        Notify(strWhy);
+        PostMessageW(_ptrHwnd, WM_RELOAD, 0, 0); // tắt đồng hồ ở đúng luồng cửa sổ
+    }
+
+    /// <summary>Bao lâu chưa chạm phím, chuột (ms).</summary>
+    private static uint IdleMs()
+    {
+        var objInput = new LASTINPUTINFO { cbSize = 8 };
+        return GetLastInputInfo(ref objInput) ? unchecked((uint)Environment.TickCount - objInput.dwTime) : 0;
     }
 
     private void KeyboardIdle()
     {
-        var objInput = new LASTINPUTINFO { cbSize = 8 };
-        if (!GetLastInputInfo(ref objInput)) return;
-        ControlConfig? objCfg = null;
-        uint intIdle = unchecked((uint)Environment.TickCount - objInput.dwTime);
+        uint intIdle = IdleMs();
         if (_boolLightOn && intIdle < 5_000 || !_boolLightOn && intIdle > 5_000) return; // chưa có gì đổi → khỏi đọc file
-        objCfg = ControlConfig.Load();
+        ControlConfig objCfg = ControlConfig.Load();
         bool boolWant = intIdle < objCfg.Get("kbd_timeout", 15) * 1000L;
         if (boolWant == _boolLightOn) return;
         _boolLightOn = boolWant;
         int intLevel = boolWant ? objCfg.Keyboard(PowerPlan.IsAc()) : 0;
         Work(() => _objControl.ApplyKeyboard(intLevel));
+        SetEffectTimer(objCfg);
     }
 
     private static void Press(params byte[] arrKeys)

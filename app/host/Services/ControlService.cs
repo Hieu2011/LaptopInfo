@@ -9,7 +9,7 @@ namespace LaptopCare.Services;
 public sealed record ModeSetting(int Mode, string Name, int Boost, int WinPower, int Watt);
 internal sealed record ControlInfo(
     bool Supported, bool Enabled, bool GHelperRunning, bool GHelperFound, bool AgentRunning, bool CanControl, bool Ac,
-    int Mode, int ChargeLimit, bool ChargeFull, int Keyboard, int KeyboardTimeout, int KeyboardEffect, string KeyboardColor, bool FnLock, bool FnLockOk,
+    int Mode, int ChargeLimit, bool ChargeFull, int Keyboard, int KeyboardTimeout, int KeyboardEffect, string KeyboardColor, LightMix Mix, bool FnLock, bool FnLockOk,
     bool? Overdrive, int? ScreenHz, List<int> ScreenHzList, bool? Eco, string GpuPower, int GpuProblem, string? GpuBlock, int AutoEco,
     bool GpuLimitOk, int GpuLimit, int GpuLimitW, int GpuLimitC, int? GpuNowW, int? GpuNowC, bool KbdBoot, bool KbdSleep, bool KbdShutdown,
     bool HzAuto, int HzAc, int HzDc, bool ColorOk, int Color, List<Preset> Presets, int PresetNow,
@@ -47,7 +47,7 @@ internal sealed class ControlService(AsusAcpi objAcpi)
         List<Preset> lstPreset = Preset.Load(objCfg);
         return new ControlInfo(objAcpi.IsOpen, objCfg.Enabled, boolGh, File.Exists(GHelperFile), AgentLink.IsRunning, objCfg.Enabled && !boolGh, boolAc,
             objCfg.Mode(boolAc), objCfg.ChargeLimit, objCfg.ChargeFull, objCfg.Keyboard(boolAc), objCfg.Get("kbd_timeout", 15), objCfg.Get("kbd_effect", 0),
-            $"#{objCfg.Get("kbd_color", 0xFFFFFF) & 0xFFFFFF:x6}", objCfg.Get("fn_lock", 0) == 1, MachineControl.IsFnLockOk(objCfg),
+            $"#{objCfg.Get("kbd_color", 0xFFFFFF) & 0xFFFFFF:x6}", LightMix.Load(objCfg), objCfg.Get("fn_lock", 0) == 1, MachineControl.IsFnLockOk(objCfg),
             _objControl.GetOverdrive(), intHz, strScreen == null ? [] : LaptopScreen.GetSupported(strScreen),
             boolEco, objGpu.Power, objGpu.Problem, boolEco is bool b ? _objControl.GetGpuBlock(!b) : null, objCfg.Get("auto_eco", 0),
             boolEco == true || _objControl.HasGpuLimit(), objCfg.Get("gpulim", 0), objCfg.Get("gpulim_w", MachineControl.COOL_GPU_WATT), objCfg.Get("gpulim_c", MachineControl.COOL_GPU_TEMP),
@@ -85,10 +85,17 @@ internal sealed class ControlService(AsusAcpi objAcpi)
                     ControlConfig.Update(c => c.Set("kbd_timeout", Math.Clamp(intValue, 0, 3600)));
                     break;
                 case "keyboardEffect":
+                    if (MachineControl.IsSoftEffect(intValue) && !AgentLink.IsRunning) throw new InvalidOperationException("Phần chạy nền chưa bật nên hiệu ứng này chưa chạy được");
                     boolOk = _objControl.ApplyEffect(ControlConfig.Update(c => c.Set("kbd_effect", MachineControl.ARR_EFFECT.Contains(intValue) ? intValue : 0)));
                     break;
                 case "keyboardColor":
                     boolOk = _objControl.ApplyEffect(ControlConfig.Update(c => c.Set("kbd_color", intValue & 0xFFFFFF)));
+                    break;
+                case "mixShape": // phần chạy nền đọc lại rồi tự đổi màu
+                    ControlConfig.Update(c => c.Set("mix_shape", Math.Clamp(intValue, LightMix.SMOOTH, LightMix.FLASH)));
+                    break;
+                case "mixSpeed":
+                    ControlConfig.Update(c => c.Set("mix_speed", Math.Clamp(intValue, 0, 2)));
                     break;
                 case "kbdBoot" or "kbdSleep" or "kbdShutdown":
                     boolOk = _objControl.ApplyKeyboardPower(ControlConfig.Update(c => c.Set(strKey switch { "kbdBoot" => "kbd_boot", "kbdSleep" => "kbd_sleep", _ => "kbd_shutdown" }, intValue == 1 ? 1 : 0)));
@@ -132,6 +139,18 @@ internal sealed class ControlService(AsusAcpi objAcpi)
             }
             AgentLink.Reload();
             if (!boolOk) throw new InvalidOperationException(strKey == "fnLock" ? "Máy này không nhận lệnh đổi Fn Lock" : "Máy không nhận lệnh này");
+            return Get();
+        }
+    }
+
+    /// <summary>Dãy màu của hiệu ứng Tự chế.</summary>
+    public ControlInfo SetMixColors(int[] arr)
+    {
+        lock (_objLock)
+        {
+            EnsureControl();
+            ControlConfig.Update(c => LightMix.SaveColors(c, arr));
+            AgentLink.Reload();
             return Get();
         }
     }

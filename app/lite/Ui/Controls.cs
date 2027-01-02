@@ -153,11 +153,12 @@ internal sealed class Drop(string strId, int intValue, (int Value, string Label)
     }
 }
 
-internal sealed class Swatch(string strId, Color objColor, Action fnClick, bool boolEnabled) : El
+internal sealed class Swatch(string strId, Color objColor, Action<Point> fnClick, bool boolEnabled) : El
 {
+    public string Tip = "Màu đèn phím";
     public override int Natural(int intMax) => S(40);
     public override void Layout(int w) { W = S(40); H = S(32); }
-    public override void Place(int x, int y, Scene s) { base.Place(x, y, s); s.Add(new Hit { Id = strId, Box = Box, Enabled = boolEnabled, Click = _ => fnClick(), Tip = "Màu đèn phím" }); }
+    public override void Place(int x, int y, Scene s) { base.Place(x, y, s); s.Add(new Hit { Id = strId, Box = Box, Enabled = boolEnabled, Click = _ => fnClick(new Point(Box.X, Box.Bottom + S(2))), Tip = Tip }); }
 
     public override void Paint(Painter p)
     {

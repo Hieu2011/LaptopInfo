@@ -9,8 +9,10 @@ internal sealed class MachineControl(AsusAcpi objAcpi)
     public const int MIN_WATT = 35, MAX_WATT = 100;
     public static readonly int[] ARR_CHARGE = [60, 80, 100];             // firmware TUF chỉ nhận 3 mức này
     public static readonly string[] ARR_MODE = ["Balanced", "Turbo", "Silent"]; // đúng mã ASUS 0/1/2
-    public static readonly int[] ARR_EFFECT = [0, 1, 2, 10];             // mã hiệu ứng đèn phím của ASUS
-    public static readonly string[] ARR_EFFECT_NAME = ["Một màu", "Thở", "Đổi màu", "Nháy"]; // cùng thứ tự ARR_EFFECT
+    // Hiệu ứng đèn phím: 0–10 bàn phím tự chạy, từ 20 là phần chạy nền tự đổi màu (cùng mã G-Helper, riêng 40 của app)
+    public const int EFFECT_HEAT = 20, EFFECT_GPU = 21, EFFECT_SCREEN = 22, EFFECT_BATTERY = 23, EFFECT_MUSIC = 27, EFFECT_MIX = 40;
+    public static readonly int[] ARR_EFFECT = [0, 1, 2, 10, EFFECT_HEAT, EFFECT_GPU, EFFECT_BATTERY, EFFECT_SCREEN, EFFECT_MUSIC, EFFECT_MIX];
+    public static readonly string[] ARR_EFFECT_NAME = ["Một màu", "Thở", "Đổi màu", "Nháy", "Theo nhiệt", "Theo card", "Theo pin", "Theo màn hình", "Theo nhạc", "Tự chế"]; // cùng thứ tự ARR_EFFECT
     // Giới hạn card rời: chỉ hạ so với mức hãng (FX608JMI Balanced: 45 + 25 + 15 = 85 W, 87°C)
     public const int MIN_GPU_WATT = 50, MAX_GPU_WATT = 75, COOL_GPU_WATT = 70, MIN_GPU_TEMP = 75, MAX_GPU_TEMP = 87, COOL_GPU_TEMP = 80;
     private const int MIN_GPU_BOOST = 5;
@@ -224,12 +226,18 @@ internal sealed class MachineControl(AsusAcpi objAcpi)
     }
     private static bool HasKeyboardPower(ControlConfig objCfg) => new[] { "kbd_boot", "kbd_sleep", "kbd_shutdown" }.Any(k => objCfg.Get(k, -1) >= 0);
 
-    /// <summary>Kiểu trong ARR_EFFECT; kiểu lạ → một màu.</summary>
+    public static bool IsSoftEffect(int intEffect) => intEffect >= EFFECT_HEAT && ARR_EFFECT.Contains(intEffect);
+
+    /// <summary>Kiểu trong ARR_EFFECT; kiểu lạ → một màu. Kiểu do phần chạy nền tự đổi màu thì không gửi gì ở đây.</summary>
     public bool ApplyEffect(ControlConfig objCfg)
     {
         int intRgb = objCfg.Get("kbd_color", 0xFFFFFF), intEffect = objCfg.Get("kbd_effect", 0);
+        if (IsSoftEffect(intEffect)) return true;
         return objAcpi.DeviceSet(KBD_RGB, [0xB4, (byte)(ARR_EFFECT.Contains(intEffect) ? intEffect : 0), (byte)(intRgb >> 16), (byte)(intRgb >> 8), (byte)intRgb, 0xEB]);
     }
+
+    /// <summary>Hiện 1 màu tạm thời. 0xB3 = không lưu (0xB4 lưu vào BIOS) → đổi màu liên tục không làm mòn bộ nhớ máy.</summary>
+    public bool ShowColor(int intRgb) => objAcpi.DeviceSet(KBD_RGB, [0xB3, 0, (byte)(intRgb >> 16), (byte)(intRgb >> 8), (byte)intRgb, 0xEB]);
 
     /// <summary>false khi firmware đã từ chối lệnh Fn Lock → không gửi lại mỗi lần mở máy / thức dậy.</summary>
     public static bool IsFnLockOk(ControlConfig objCfg) => objCfg.Get("fn_lock_bad", 0) == 0;

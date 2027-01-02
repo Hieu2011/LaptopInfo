@@ -11,6 +11,8 @@ internal sealed class ControlPage : Page
     private static readonly (int, string)[] ARR_BOOST = [(-1, "Giữ như Windows đang để"), (0, "Tắt boost (mát nhất)"), (3, "Efficient Enabled (khuyên dùng)"), (1, "Enabled"), (4, "Efficient Aggressive"), (2, "Aggressive (nóng nhất)")];
     private static readonly (int, string)[] ARR_WINPOWER = [(-1, "Mặc định theo chế độ"), (0, "Tiết kiệm"), (1, "Cân bằng"), (2, "Hiệu năng cao")];
     private static readonly (int, string)[] ARR_COLOR = [(11, "Mặc định"), (17, "Eyecare (dịu mắt)"), (13, "Vivid (rực rỡ)"), (25, "Cinema (xem phim)"), (22, "Scenery (phong cảnh)"), (21, "Racing (đua xe)"), (23, "RTS (chiến thuật)"), (24, "FPS (bắn súng)")];
+    private static readonly (int, string)[] ARR_SHAPE = [(LightMix.SMOOTH, "Chuyển mượt"), (LightMix.JUMP, "Nhảy màu"), (LightMix.BREATHE, "Thở nhiều màu"), (LightMix.FLASH, "Chớp đôi")];
+    private static readonly string[] ARR_SHAPE_HINT = ["Màu này tan dần sang màu kia", "Đứng một màu vài giây rồi đổi thẳng sang màu kế", "Sáng lên rồi mờ dần, mỗi nhịp một màu", "Chớp 2 cái rồi sang màu kế, nhìn lâu dễ mỏi mắt"];
     private static readonly (int, string)[] ARR_MODE = [(2, "Silent"), (0, "Balanced"), (1, "Turbo")];
     private static readonly string[] ARR_AUTO_ECO =
     [
@@ -185,22 +187,62 @@ internal sealed class ControlPage : Page
         var lstTime = new List<(int, string)> { (0, "Luôn sáng"), (15, "15 giây"), (30, "30 giây"), (60, "1 phút"), (300, "5 phút") };
         if (lstTime.All(t => t.Item1 != c.KeyboardTimeout)) lstTime.Add((c.KeyboardTimeout, $"{c.KeyboardTimeout} giây"));
         int intColor = Convert.ToInt32(c.KeyboardColor.TrimStart('#'), 16);
+        bool boolColor = c.KeyboardEffect is 0 or 1 or 10 or MachineControl.EFFECT_MUSIC; // kiểu dùng màu anh chọn
         Check Light(string strKey, string strLabel, bool b) => new(strKey, b, strLabel, v => Set(strKey, v), boolOn);
         return Card(Head("Bàn phím", null, Glyph.KEYBOARD), new Grid(2, 24, [
             Cols(2,
                 Setting("Độ sáng", null, new Seg("keyboard", c.Keyboard, [(0, "Tắt"), (1, "Thấp"), (2, "Vừa"), (3, "Sáng")], v => Set("keyboard", v), boolOn)),
-                Setting("Màu", c.KeyboardEffect == 2 ? "Hiệu ứng Đổi màu tự chạy qua các màu" : null, new Swatch("keyboardColor", Theme.Hex(intColor), () => PickColor(intColor), boolOn && c.KeyboardEffect != 2)),
+                Setting("Màu", boolColor ? null : c.KeyboardEffect == MachineControl.EFFECT_MIX ? "Chọn ở Dãy màu bên dưới" : "Hiệu ứng đang chọn tự quyết định màu", new Swatch("keyboardColor", Theme.Hex(intColor), _ => { if (PickColor(intColor) is int i && i != intColor) Set("keyboardColor", i); }, boolOn && boolColor)),
                 Setting("Fn Lock", c.FnLockOk ? "Bật: F1–F12 chạy trực tiếp, giữ Fn mới ra phím chức năng" : "Máy này không nhận lệnh đổi Fn Lock nên app không bật/tắt được", new Toggle("fnLock", c.FnLock, b => Set("fnLock", b), boolOn && c.FnLockOk))),
             Cols(2,
-                Setting("Hiệu ứng", null, new Seg("keyboardEffect", c.KeyboardEffect, MachineControl.ARR_EFFECT.Zip(MachineControl.ARR_EFFECT_NAME).ToArray(), v => Set("keyboardEffect", v), boolOn)),
+                Setting("Hiệu ứng", EffectHint(c.KeyboardEffect), new Drop("keyboardEffect", c.KeyboardEffect, MachineControl.ARR_EFFECT.Zip(MachineControl.ARR_EFFECT_NAME).ToArray(), v => Set("keyboardEffect", v), boolOn).Wide(160)),
                 Setting("Tự tắt khi không gõ", null, new Drop("keyboardTimeout", c.KeyboardTimeout, lstTime.ToArray(), v => Set("keyboardTimeout", v), boolOn).Wide(130)),
-                Setting("Đèn khi không dùng máy", "Lúc khởi động, ngủ và tắt máy", Rows(14, Light("kbdBoot", "Khởi động", c.KbdBoot), Light("kbdSleep", "Ngủ", c.KbdSleep), Light("kbdShutdown", "Tắt máy", c.KbdShutdown))))]) { MinCol = 400 });
+                Setting("Đèn khi không dùng máy", "Lúc khởi động, ngủ và tắt máy", Rows(14, Light("kbdBoot", "Khởi động", c.KbdBoot), Light("kbdSleep", "Ngủ", c.KbdSleep), Light("kbdShutdown", "Tắt máy", c.KbdShutdown))))]) { MinCol = 400 },
+            c.KeyboardEffect == MachineControl.EFFECT_MIX ? MixBlock(c.Mix, boolOn) : null);
     }
 
-    private void PickColor(int intColor)
+    // Hiệu ứng Tự chế: bấm vào từng màu để đổi, dời, bỏ
+    private El MixBlock(LightMix m, bool boolOn)
+    {
+        int[] arr = m.Colors;
+        int intTheme = Array.FindIndex(LightMix.ARR_THEME, t => t.Colors.SequenceEqual(arr));
+        void Save(IEnumerable<int> lst) { int[] arrNew = lst.ToArray(); Send("mixColors", () => Api.Control.SetMixColors(arrNew)); }
+        void Swap(int a, int b) { int[] arrNew = [.. arr]; (arrNew[a], arrNew[b]) = (arrNew[b], arrNew[a]); Save(arrNew); }
+        void Open(int i, Point p)
+        {
+            var lst = new List<(string Label, Action Run)> { ("Đổi màu…", () => { if (PickColor(arr[i]) is int v && v != arr[i]) Save(arr.Select((n, j) => j == i ? v : n)); }) };
+            if (i > 0) lst.Add(("Dời sang trái", () => Swap(i, i - 1)));
+            if (i < arr.Length - 1) lst.Add(("Dời sang phải", () => Swap(i, i + 1)));
+            if (arr.Length > LightMix.MIN) lst.Add(("Bỏ màu này", () => Save(arr.Where((_, j) => j != i))));
+            int intPick = NativeMenu.Show(p, 0, lst.Select(x => (x.Label, false)).ToArray());
+            if (intPick >= 0) lst[intPick].Run();
+        }
+        var lstColor = arr.Select((v, i) => (El?)new Swatch($"mix:{i}", Theme.Hex(v), p => Open(i, p), boolOn) { Tip = "Bấm để đổi, dời hoặc bỏ màu này" }).ToList();
+        if (arr.Length < LightMix.MAX) lstColor.Add(new Btn("mix:add", "", () => { if (PickColor(arr[^1]) is int v) Save(arr.Append(v)); }, Kind.Outline, Glyph.ADD) { Enabled = boolOn, Tip = "Thêm màu" });
+        return Cols(10, new Divider(), T("Hiệu ứng Tự chế", 14, 600), new Grid(2, 24, [
+            Cols(2,
+                Setting("Dạng", ARR_SHAPE_HINT[m.Shape], new Drop("mixShape", m.Shape, ARR_SHAPE, v => Set("mixShape", v), boolOn).Wide(160)),
+                Setting("Tốc độ", null, new Seg("mixSpeed", m.Speed, [(0, "Chậm"), (1, "Vừa"), (2, "Nhanh")], v => Set("mixSpeed", v), boolOn))),
+            Cols(2,
+                Setting("Bộ màu có sẵn", null, new Drop("mixTheme", intTheme, LightMix.ARR_THEME.Select((t, i) => (i, t.Name)).ToArray(), v => Save(LightMix.ARR_THEME[v].Colors), boolOn) { Text = intTheme < 0 ? "Tự chọn" : null }.Wide(160)),
+                Setting("Dãy màu", $"{arr.Length}/{LightMix.MAX} màu", new Row(6, lstColor)))]) { MinCol = 400 });
+    }
+
+    private static string? EffectHint(int intEffect) => intEffect switch
+    {
+        MachineControl.EFFECT_HEAT => "CPU mát xanh dương, ấm dần sang xanh lá, vàng, nóng thì đỏ",
+        MachineControl.EFFECT_GPU => "Xanh lá: card đang tắt. Đỏ: card đang bật",
+        MachineControl.EFFECT_BATTERY => "Xanh lá: đầy tới giới hạn sạc. Vàng: còn nửa. Đỏ: dưới 20%",
+        MachineControl.EFFECT_SCREEN => "Theo màu chính trên màn hình chính",
+        MachineControl.EFFECT_MUSIC => "Sáng theo tiếng phát ra loa, dùng màu anh chọn",
+        MachineControl.EFFECT_MIX => "Chạy theo dãy màu của anh",
+        _ => null
+    };
+
+    private int? PickColor(int intColor)
     {
         using var objDlg = new ColorDialog { Color = Theme.Hex(intColor), FullOpen = true };
-        if (objDlg.ShowDialog(Control.FromHandle(Handle)) == DialogResult.OK && (objDlg.Color.ToArgb() & 0xFFFFFF) is var i && i != intColor) Set("keyboardColor", i);
+        return objDlg.ShowDialog(Control.FromHandle(Handle)) == DialogResult.OK ? objDlg.Color.ToArgb() & 0xFFFFFF : null;
     }
 
     // ---- Tinh chỉnh từng chế độ ----
