@@ -136,9 +136,23 @@ internal sealed class MachineControl(AsusAcpi objAcpi)
 
     // ---- Chế độ nhanh ----
 
-    /// <summary>Đổi cả bộ. Phần nào chưa đổi được (đang mở game, màn tắt…) thì vẫn làm phần còn lại và báo rõ.</summary>
-    public string ApplyPreset(Preset obj)
+    public const string MATCH_TITLE = "Đang trong trận, thoát luôn không?",
+        MATCH_TEXT = "Game sẽ bị tắt ngay, rời trận giữa chừng có thể bị phạt.\n\nChọn Chơi tiếp thì máy giữ nguyên như cũ.";
+
+    /// <summary>Chế độ này có thoát game không: chỉ khi về Eco, vì ngắt card lúc game còn mở là treo card.</summary>
+    public static bool ClosesGame(Preset obj) => obj.Eco == 1;
+
+    /// <summary>Đổi cả bộ. Phần nào chưa đổi được (màn tắt, app giữ card…) thì vẫn làm phần còn lại và báo rõ.</summary>
+    /// <param name="boolLeaveMatch">Anh đã đồng ý rời trận</param>
+    public string ApplyPreset(Preset obj, bool boolLeaveMatch = false)
     {
+        var objGame = new GameResult("", "");
+        if (ClosesGame(obj))
+        {
+            if (!boolLeaveMatch && GameCloser.InMatch()) throw new InvalidOperationException("Đang trong trận nên chưa đổi gì. Bấm lại nếu muốn thoát trận");
+            objGame = GameCloser.Close();
+            if (objGame.Closed.Length > 0 && objGame.Left.Length == 0 && GetEco() == false) WaitCardFree();
+        }
         bool boolAc = PowerPlan.IsAc();
         ControlConfig objCfg = ControlConfig.Update(c =>
         {
@@ -152,7 +166,8 @@ internal sealed class MachineControl(AsusAcpi objAcpi)
             catch (InvalidOperationException ex) { lstMiss.Add(ex.Message); }
 
         bool boolModeSent = false;
-        if (obj.Eco >= 0 && GetEco() != (obj.Eco == 1))
+        if (objGame.Left.Length > 0) lstMiss.Add($"Chưa thoát được {objGame.Left} nên giữ nguyên card. Anh tự thoát rồi bấm lại");
+        else if (obj.Eco >= 0 && GetEco() != (obj.Eco == 1))
             try { SetGpu(obj.Eco == 1, objCfg); boolModeSent = true; } // đổi card xong tự áp chế độ
             catch (Exception ex) when (ex is InvalidOperationException or TimeoutException) { lstMiss.Add(ex.Message); }
         if (!boolModeSent && !ApplyMode(obj.Mode, objCfg)) lstMiss.Add("Máy không nhận chế độ mới");
@@ -161,7 +176,15 @@ internal sealed class MachineControl(AsusAcpi objAcpi)
             ApplyMode(obj.Mode, ControlConfig.Update(c => c.Set("gpulim", 0)));
             lstMiss.Add("Máy không nhận giới hạn card, đã về mức của hãng");
         }
-        return lstMiss.Count == 0 ? $"Đã chuyển sang {obj.Name}." : $"Đã chuyển sang {obj.Name}, trừ phần này: {string.Join(". ", lstMiss)}.";
+        string strGame = objGame.Closed.Length > 0 ? $"Đã thoát {objGame.Closed}. " : "";
+        return strGame + (lstMiss.Count == 0 ? $"Đã chuyển sang {obj.Name}." : $"Đã chuyển sang {obj.Name}, trừ phần này: {string.Join(". ", lstMiss)}.");
+    }
+
+    // Game vừa thoát, driver cần vài giây mới nhả card
+    private void WaitCardFree()
+    {
+        long intEnd = Environment.TickCount64 + 6000;
+        do Thread.Sleep(1000); while (GetGpuBlock(true) != null && Environment.TickCount64 < intEnd);
     }
 
     // ---- Quạt ----

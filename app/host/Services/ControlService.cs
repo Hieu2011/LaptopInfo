@@ -157,14 +157,17 @@ internal sealed class ControlService(AsusAcpi objAcpi)
 
     // ---- Chế độ nhanh ----
 
-    public string ApplyPreset(int intSlot)
+    /// <summary>Chế độ này sẽ thoát game mà anh đang trong trận → phải hỏi trước.</summary>
+    public bool NeedsMatchAsk(Preset obj) => MachineControl.ClosesGame(obj) && GameCloser.InMatch();
+
+    public string ApplyPreset(int intSlot, bool boolLeaveMatch = false)
     {
         lock (_objLock)
         {
             EnsureControl();
             Preset obj = Preset.Load(ControlConfig.Load()).Find(p => p.Slot == intSlot) ?? throw new ArgumentException("Không còn chế độ này");
             if (obj.Eco >= 0) AgentLink.Reload(true); // anh đã tự chọn card → bỏ lượt tự đổi đang chờ
-            string strResult = _objControl.ApplyPreset(obj);
+            string strResult = _objControl.ApplyPreset(obj, boolLeaveMatch);
             _intGpuAt = -60_000;
             AgentLink.Reload();
             return strResult;

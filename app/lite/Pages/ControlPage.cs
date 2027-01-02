@@ -25,7 +25,7 @@ internal sealed class ControlPage : Page
     private readonly FanSection _objFan;
     private readonly TextBox _objName;
     private readonly Dictionary<int, (TextBox Box, int Saved)> _dicWatt = [];
-    private Preset? _objEdit;
+    private Preset? _objEdit, _objMatch; // _objMatch: đang hỏi có rời trận không
     private string? _strBusy;
     private (Level Level, string Text)? _objMsg;
 
@@ -37,7 +37,7 @@ internal sealed class ControlPage : Page
     }
 
     public override void Sync() => RestartAll();
-    public override void Hide() { base.Hide(); (_objEdit, _objMsg) = (null, null); }
+    public override void Hide() { base.Hide(); (_objEdit, _objMatch, _objMsg) = (null, null, null); }
 
     // ---- Lệnh: chỉ gửi khi anh bấm ----
 
@@ -107,14 +107,36 @@ internal sealed class ControlPage : Page
             bool boolNow = p.Slot == c.PresetNow, boolBusy = _strBusy == $"preset{p.Slot}";
             arr.Add(new Pad(Rows(4,
                 new Pad(Cols(2, Rows(8, T(p.Name, 14, 600, boolOn ? null : Theme.DIM), boolBusy ? Dim("đang chuyển…") : boolNow ? Dim("đang dùng") : null), Dim(Describe(p))), 12, 9)
-                    { Id = $"preset:{p.Slot}", Enabled = boolOn, HoverFill = true, Radius = 8, Click = () => Run($"preset{p.Slot}", () => Api.Control.ApplyPreset(p.Slot), () => _objData.Restart()) }.Flex(),
+                    { Id = $"preset:{p.Slot}", Enabled = boolOn, HoverFill = true, Radius = 8, Click = () => Pick(p) }.Flex(),
                 new Btn($"edit:{p.Slot}", "", () => Edit(p), Kind.Ghost, Glyph.EDIT) { Enabled = boolOn, Tip = $"Sửa chế độ {p.Name}" }), 3, 3)
                 { Line = boolNow ? Theme.BLUE : Theme.BORDER, Fill = boolNow ? Theme.Alpha(Theme.BLUE, .12) : null, Radius = 9 });
         }
         if (c.Presets.Count < Preset.MAX)
             arr.Add(new Pad(Rows(8, new Ico(Glyph.ADD, 14, Theme.DIM), Dim("Thêm chế độ", 13.5).Flex()), 14, 20) { Id = "preset:new", Enabled = boolOn, HoverFill = true, Line = Theme.INPUT, Dash = true, Radius = 9, Click = () => Edit(new Preset(-1, "", 2, -1, 0, -1)) });
-        return Card(Head("Chế độ nhanh", "Một nút đổi cùng lúc chế độ máy, card rời và màn laptop. Có cả ở icon khay", Glyph.BOLT), new Grid(4, 12, arr) { MinCol = 215 }, _objEdit is { } objEdit ? PresetForm(objEdit, c, boolOn) : null);
+        return Card(Head("Chế độ nhanh", "Một nút đổi cùng lúc chế độ máy, card rời và màn laptop. Chế độ có Eco sẽ thoát Liên Minh, Valorant, Riot Client trước", Glyph.BOLT), new Grid(4, 12, arr) { MinCol = 215 }, _objEdit is { } objEdit ? PresetForm(objEdit, c, boolOn) : null);
     }
+
+    private void Pick(Preset p)
+    {
+        if (!Api.Control.NeedsMatchAsk(p)) { Apply(p, false); return; }
+        _objMatch = p;
+        Changed();
+    }
+
+    private void Apply(Preset p, bool boolLeaveMatch)
+    {
+        _objMatch = null;
+        Run($"preset{p.Slot}", () => Api.Control.ApplyPreset(p.Slot, boolLeaveMatch), () => _objData.Restart());
+    }
+
+    public override void CancelDialog() { _objMatch = null; Changed(); }
+
+    public override El? Dialog => _objMatch is not { } p ? null : new Pad(Cols(10,
+        new Txt(MachineControl.MATCH_TITLE, 16, 600) { Wrap = true },
+        new Txt(MachineControl.MATCH_TEXT, 13.5, 400, Theme.DIM) { Wrap = true },
+        new Space(4),
+        new Row(8, [new Btn("dlg:no", "Chơi tiếp", CancelDialog), new Btn("dlg:yes", "Thoát trận", () => Apply(p, true), Kind.Danger)]) { AlignEnd = true }), 24, 22)
+        { Fill = Theme.CARD, Line = Theme.INPUT };
 
     private void Edit(Preset p) { (_objEdit, _objName.Text) = (p, p.Name); Changed(); }
 

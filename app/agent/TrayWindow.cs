@@ -587,11 +587,19 @@ internal sealed class TrayWindow : IDisposable
     private void SetPreset(int intSlot)
     {
         if (Preset.Load(ControlConfig.Load()).Find(p => p.Slot == intSlot) is not { } obj) return;
+        if (MachineControl.ClosesGame(obj) && GameCloser.InMatch())
+            ConfirmDialog.Show(_ptrHwnd, MachineControl.MATCH_TITLE, MachineControl.MATCH_TEXT, "Thoát trận", "Chơi tiếp", () => SetPreset(obj, true));
+        else SetPreset(obj, false);
+    }
+
+    private void SetPreset(Preset obj, bool boolLeaveMatch)
+    {
         if (obj.Eco >= 0) StopAutoEco();
         Osd.Show($"Đang chuyển sang {obj.Name}…");
         Work(() =>
         {
-            Notify(_objControl.ApplyPreset(obj));
+            try { Notify(_objControl.ApplyPreset(obj, boolLeaveMatch)); }
+            finally { GC.Collect(2, GCCollectionMode.Aggressive, true, true); } // dò game để lại nhiều rác, trả RAM ngay
             PostMessageW(_ptrHwnd, WM_RELOAD, 0, 0); // cập nhật canh quạt, chữ ở icon
             TellWindow();
         });

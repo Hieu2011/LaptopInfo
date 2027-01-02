@@ -83,7 +83,7 @@ internal sealed class ConfirmDialog
         int x = a.Left + (a.Right - a.Left - _objSize.Right) / 2, y = a.Top + (a.Bottom - a.Top - _objSize.Bottom) / 2;
         // TOPMOST | TOOLWINDOW, WS_POPUP
         _ptrHwnd = CreateWindowExW(0x88, CLASS, _strTitle, 0x80000000, x, y, _objSize.Right, _objSize.Bottom, ptrOwner, IntPtr.Zero, ptrInst, IntPtr.Zero);
-        if (_ptrHwnd == IntPtr.Zero) throw new InvalidOperationException("Không mở được hộp hỏi thoát");
+        if (_ptrHwnd == IntPtr.Zero) throw new InvalidOperationException("Không mở được hộp hỏi");
         int intRound = 2, intBorder = (int)Rgb(BORDER); // bo góc + viền do Windows 11 vẽ
         _ = DwmSetWindowAttribute(_ptrHwnd, 33, ref intRound, 4);
         _ = DwmSetWindowAttribute(_ptrHwnd, 34, ref intBorder, 4);
